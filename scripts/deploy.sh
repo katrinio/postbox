@@ -9,10 +9,10 @@
 #   1. Pulls latest code from main
 #   2. Creates a backup of the database
 #   3. Rebuilds Docker image (if needed)
-#   4. Gracefully restarts containers (preserves data)
+#   4. Gracefully restarts containers (preserves data; brief interruption)
 #   5. Waits for health check
 #
-# Failure at any step stops deployment and leaves previous version running.
+# Preflight failures stop deployment before the running container is touched.
 #
 
 set -euo pipefail
@@ -52,6 +52,45 @@ fi
 
 cd "$REPO_DIR" || error "Failed to enter repository directory"
 
+set -a
+# shellcheck disable=SC1091
+source .env
+set +a
+
+command -v infisical >/dev/null 2>&1 || error "Infisical CLI is not installed"
+
+INFISICAL_AUTH_FILE="${INFISICAL_AUTH_FILE:-$HOME/.config/infisical/postbox-auth.env}"
+if [[ ! -r "$INFISICAL_AUTH_FILE" ]]; then
+  error "Infisical Machine Identity credentials are missing or unreadable"
+fi
+
+# shellcheck disable=SC1090
+source "$INFISICAL_AUTH_FILE"
+: "${INFISICAL_CLIENT_ID:?INFISICAL_CLIENT_ID is missing}"
+: "${INFISICAL_CLIENT_SECRET:?INFISICAL_CLIENT_SECRET is missing}"
+: "${INFISICAL_PROJECT_ID:?INFISICAL_PROJECT_ID is missing}"
+
+INFISICAL_TOKEN="$(infisical login \
+  --method=universal-auth \
+  --client-id="$INFISICAL_CLIENT_ID" \
+  --client-secret="$INFISICAL_CLIENT_SECRET" \
+  --silent \
+  --plain)"
+export INFISICAL_TOKEN
+unset INFISICAL_CLIENT_ID INFISICAL_CLIENT_SECRET
+
+infisical_run() {
+  infisical run \
+    --projectId="$INFISICAL_PROJECT_ID" \
+    --env=prod \
+    --path=/postbox \
+    -- "$@"
+}
+
+log "Validating production configuration..."
+infisical_run bash scripts/validate-production-config.sh
+infisical_run docker compose config --quiet
+
 # 1. Fetch latest code
 log "Fetching latest code from main branch..."
 git fetch origin main || error "Failed to fetch from remote"
@@ -87,29 +126,29 @@ fi
 
 # 3. Build image
 log "Preparing Docker image..."
-if docker compose build --no-cache; then
+if infisical_run docker compose build --no-cache; then
   log "Docker image built"
 else
   warn "Docker build had issues, but continuing..."
 fi
 
 # 4. Gracefully restart containers
-log "Restarting containers (graceful restart, no downtime)..."
+log "Restarting containers (graceful restart, brief interruption)..."
 
 # Stop all containers gracefully (sends SIGTERM)
-docker compose stop --timeout 30 || warn "Some containers did not stop cleanly"
+infisical_run docker compose stop --timeout 30 || warn "Some containers did not stop cleanly"
 
 # Remove stopped containers (but not volumes!)
-docker compose rm -f || warn "Failed to remove containers"
+infisical_run docker compose rm -f || warn "Failed to remove containers"
 
 # Start containers fresh
-docker compose up -d || error "Failed to start containers"
+infisical_run docker compose up -d || error "Failed to start containers"
 
 log "Containers started"
 
 # 5. Wait for health check
 log "Waiting for service to become healthy..."
-HEALTH_URL="http://127.0.0.1:8000/api/ready"
+HEALTH_URL="http://127.0.0.1:8014/api/ready"
 MAX_ATTEMPTS=30
 ATTEMPT=0
 
@@ -132,14 +171,14 @@ fi
 
 # 6. Show status
 log "Container status:"
-docker compose ps
+infisical_run docker compose ps
 
 # 7. Show recent logs
 log "Recent logs:"
-docker compose logs --tail=20 postbox
+infisical_run docker compose logs --tail=20 postbox
 
 log "✅ Deployment successful!"
 log "Public URL: $(grep POSTBOX_PUBLIC_URL .env | cut -d= -f2 || echo 'not configured')"
-log "To rollback: git reset --hard <commit-hash> && docker compose up -d"
+log "To rollback: git reset --hard <commit-hash> && ./scripts/deploy.sh"
 
 exit 0

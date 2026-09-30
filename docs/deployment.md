@@ -38,6 +38,7 @@ This guide covers deploying Postbox to a VPS using Docker Compose and nginx reve
 - Ubuntu/Debian server with Docker and Docker Compose
 - nginx reverse proxy (configured outside this repository)
 - curl or equivalent for health checks
+- Infisical CLI configured for Machine Identity Universal Auth
 - The Hub Bot deployment with matching `HUB_AUTH_SECRET`
 
 ## Initial Setup
@@ -58,15 +59,11 @@ git clone https://github.com/katrinio/postbox.git .
 
 ### 3. Configure Environment
 
-Create `.env` file with production values:
+Create `.env` with non-secret production configuration:
 
 ```bash
 cat > .env << 'EOF'
-# Security (REQUIRED)
-POSTBOX_JWT_SECRET_KEY=replace-with-output-of-openssl-rand-hex-32
-
 # Hub Bot integration
-HUB_AUTH_SECRET=replace-with-hub-shared-secret
 HUB_BOT_URL=https://t.me/replace-with-hub-bot?start=postbox
 
 # Session security
@@ -74,6 +71,7 @@ POSTBOX_COOKIE_SECURE=true
 POSTBOX_DEV_LOGIN=false
 
 # Configuration
+POSTBOX_DATABASE_URL=sqlite+aiosqlite:////data/postbox.db
 POSTBOX_REGISTRATION_LIMIT=5
 POSTBOX_LOG_LEVEL=INFO
 
@@ -86,10 +84,20 @@ EOF
 chmod 600 .env
 ```
 
-Generate a strong JWT secret:
+Store `POSTBOX_JWT_SECRET_KEY`, `POSTBOX_BOT_TOKEN`, and `HUB_AUTH_SECRET`
+in Infisical environment `prod`, path `/postbox`. Store the Machine Identity
+bootstrap configuration outside the repository:
 
 ```bash
-openssl rand -hex 32
+mkdir -p ~/.config/infisical
+chmod 700 ~/.config/infisical
+
+# ~/.config/infisical/postbox-auth.env
+INFISICAL_CLIENT_ID=...
+INFISICAL_CLIENT_SECRET=...
+INFISICAL_PROJECT_ID=...
+
+chmod 600 ~/.config/infisical/postbox-auth.env
 ```
 
 ### 4. Create Data Directories
@@ -341,12 +349,12 @@ To enable automatic deployment on push to `main`, configure these GitHub reposit
 - **VPS_PORT** — (Optional) SSH port, defaults to 22
 
 The workflow automatically:
-1. Builds Docker image on GitHub
-2. Pushes to GitHub Container Registry (ghcr.io)
-3. SSHes into VPS and pulls latest code
-4. Rebuilds image locally on VPS
-5. Restarts containers with zero downtime
-6. Verifies health check passes
+1. SSHes into the VPS and pulls the latest `main`
+2. Authenticates the Machine Identity with Infisical
+3. Validates configuration with secrets injected from `prod` `/postbox`
+4. Rebuilds the image and applies migrations on the VPS
+5. Recreates the service with runtime secrets injected by Infisical
+6. Verifies the readiness check
 
 ### Manual Deployment
 
@@ -372,7 +380,7 @@ If deployment fails or issues are found, rollback to previous commit:
 ```bash
 git log --oneline | head -5
 git reset --hard <commit-hash>
-docker compose up -d
+./scripts/deploy.sh
 ```
 
 ## Hub Bot Login Configuration
@@ -380,7 +388,7 @@ docker compose up -d
 ### Production checklist
 
 Authentication uses The Hub Bot:
-- `HUB_AUTH_SECRET` is set for Hub handoff
+- `HUB_AUTH_SECRET` is available from Infisical for Hub handoff
 - `HUB_BOT_URL` points to the Hub Bot Postbox entry point, for example `https://t.me/<hub-bot>?start=postbox`
 - `POSTBOX_JWT_SECRET_KEY` is strong (32+ chars)
 - `POSTBOX_COOKIE_SECURE=true` (cookies require HTTPS)
@@ -396,7 +404,8 @@ docker compose logs postbox
 
 Check:
 - Is `.env` file present and readable?
-- Is `POSTBOX_JWT_SECRET_KEY` set?
+- Is `~/.config/infisical/postbox-auth.env` present and readable?
+- Can the Machine Identity read `prod` `/postbox`?
 - Is port 8014 available? (`lsof -i :8014`)
 - Is `/data` directory writable?
 

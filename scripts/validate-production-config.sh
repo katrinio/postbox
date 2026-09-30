@@ -25,6 +25,22 @@ else
     echo "✅ JWT_SECRET_KEY is set and long enough"
 fi
 
+# Check: Telegram bot token must be injected for production auth.
+if [[ -z "${POSTBOX_BOT_TOKEN:-}" ]]; then
+    echo "❌ ERROR: POSTBOX_BOT_TOKEN is not set"
+    ERRORS=$((ERRORS + 1))
+else
+    echo "✅ POSTBOX_BOT_TOKEN is set"
+fi
+
+# Check: Hub shared secret must be injected for Hub handoff.
+if [[ -z "${HUB_AUTH_SECRET:-}" ]]; then
+    echo "❌ ERROR: HUB_AUTH_SECRET is not set"
+    ERRORS=$((ERRORS + 1))
+else
+    echo "✅ HUB_AUTH_SECRET is set"
+fi
+
 # Check: PUBLIC_URL must be set
 if [[ -z "${POSTBOX_PUBLIC_URL:-}" ]]; then
     echo "⚠️  WARNING: POSTBOX_PUBLIC_URL not set"

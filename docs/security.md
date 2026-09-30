@@ -57,7 +57,12 @@ Required environment variables:
 HUB_AUTH_SECRET=<shared-secret-with-hub-bot>  # Must match The Hub Bot
 HUB_BOT_URL=https://t.me/<hub-bot>?start=postbox
 POSTBOX_JWT_SECRET_KEY=<strong-random-secret> # For session JWT
+POSTBOX_BOT_TOKEN=<telegram-bot-token>
 ```
+
+Local development may load these values from `.env`. Production injects
+`HUB_AUTH_SECRET`, `POSTBOX_JWT_SECRET_KEY`, and `POSTBOX_BOT_TOKEN` at runtime
+from Infisical environment `prod`, path `/postbox`.
 
 ### Dev bypass (development only)
 
@@ -282,8 +287,9 @@ No shared authentication database; each app is responsible for its authorization
 ## Checklist: Before production deployment
 
 - [ ] `POSTBOX_DEV_LOGIN=false` in production config
-- [ ] `POSTBOX_JWT_SECRET_KEY` is strong random 64-char hex string
-- [ ] `HUB_AUTH_SECRET` matches The Hub Bot configuration
+- [ ] `POSTBOX_JWT_SECRET_KEY` is strong random 64-char hex string in Infisical
+- [ ] `POSTBOX_BOT_TOKEN` is present in Infisical
+- [ ] `HUB_AUTH_SECRET` in Infisical matches The Hub Bot configuration
 - [ ] `HUB_BOT_URL` points to the Hub Bot Postbox entry point
 - [ ] HTTPS is enabled on reverse proxy
 - [ ] `Secure` flag in cookies is `true`
