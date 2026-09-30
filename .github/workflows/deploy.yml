@@ -12,6 +12,7 @@ on:
       - "Dockerfile"
       - "docker-entrypoint.sh"
       - "docker-compose.yml"
+      - "scripts/**"
       - ".dockerignore"
       - ".github/workflows/deploy.yml"
 
@@ -51,16 +52,49 @@ jobs:
             source .env
             set +a
 
-            bash scripts/validate-production-config.sh
+            command -v infisical >/dev/null 2>&1 || {
+              echo "ERROR: Infisical CLI is not installed"
+              exit 1
+            }
 
-            docker compose build postbox
-            docker compose run --rm --no-deps postbox /opt/venv/bin/alembic upgrade head
-            docker compose up -d --remove-orphans postbox
+            infisical_auth_file="${INFISICAL_AUTH_FILE:-$HOME/.config/infisical/postbox-auth.env}"
+            test -r "$infisical_auth_file" || {
+              echo "ERROR: Infisical Machine Identity credentials are missing or unreadable"
+              exit 1
+            }
+
+            source "$infisical_auth_file"
+            : "${INFISICAL_CLIENT_ID:?INFISICAL_CLIENT_ID is missing}"
+            : "${INFISICAL_CLIENT_SECRET:?INFISICAL_CLIENT_SECRET is missing}"
+            : "${INFISICAL_PROJECT_ID:?INFISICAL_PROJECT_ID is missing}"
+
+            INFISICAL_TOKEN="$(infisical login \
+              --method=universal-auth \
+              --client-id="$INFISICAL_CLIENT_ID" \
+              --client-secret="$INFISICAL_CLIENT_SECRET" \
+              --silent \
+              --plain)"
+            export INFISICAL_TOKEN
+            unset INFISICAL_CLIENT_ID INFISICAL_CLIENT_SECRET
+
+            infisical_run() {
+              infisical run \
+                --projectId="$INFISICAL_PROJECT_ID" \
+                --env=prod \
+                --path=/postbox \
+                -- "$@"
+            }
+
+            infisical_run bash scripts/validate-production-config.sh
+            infisical_run docker compose config --quiet
+            infisical_run docker compose build postbox
+            infisical_run docker compose run --rm --no-deps postbox /opt/venv/bin/alembic upgrade head
+            infisical_run docker compose up -d --remove-orphans postbox
 
             for i in $(seq 1 30); do
               if curl -fsS http://127.0.0.1:8014/api/ready >/dev/null; then
                 echo "Postbox deployed successfully"
-                docker compose ps
+                infisical_run docker compose ps
                 exit 0
               fi
 
@@ -68,6 +102,6 @@ jobs:
             done
 
             echo "ERROR: health check failed"
-            docker compose ps
-            docker compose logs --tail=100
+            infisical_run docker compose ps
+            infisical_run docker compose logs --tail=100
             exit 1
