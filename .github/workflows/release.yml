@@ -7,26 +7,10 @@ on:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    uses: katrinio/shared-utils/.github/workflows/release.yml@main
+    with:
+      release-name: 'postbox > v${nextRelease.version}'
     permissions:
       contents: write
       issues: write
       pull-requests: write
-
-    env:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "24"
-
-      - name: Release
-        uses: cycjimmy/semantic-release-action@v4
-        with:
-          extra_plugins: |
-            conventional-changelog-conventionalcommits@8

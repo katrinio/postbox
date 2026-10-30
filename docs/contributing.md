@@ -29,3 +29,4 @@ These checks run in CI on every pull request.
 
 - Keep the change small and focused.
 - Commit messages on `main` drive the release version. Use [conventional commits](https://www.conventionalcommits.org/): `fix:`, `feat:`, or `feat!:` for breaking changes. See [README.md](README.md#versioning).
+- Pre-commit checks and release versioning come from [shared-utils](https://github.com/katrinio/shared-utils).
