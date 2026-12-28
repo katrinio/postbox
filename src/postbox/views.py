@@ -14,6 +14,7 @@ from typing import Annotated
 from urllib.parse import quote, unquote, urlencode
 
 import httpx
+import jwt
 import pycountry
 from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Request, status
 from fastapi.staticfiles import StaticFiles
@@ -23,11 +24,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import RedirectResponse, Response
 
-from postbox.auth import create_jwt_token, decode_jwt_token, verify_hub_token
+from postbox.auth import create_jwt_token, decode_jwt_token
 from postbox.auth.google import authorization_url, google_identity
-from postbox.auth.hub import HubAuthError
 from postbox.auth.invitations import redeem
-from postbox.auth.sync import sync_user_from_hub_claims
+from postbox.auth.telegram import authorization_url as telegram_authorization_url
+from postbox.auth.telegram import telegram_identity
 from postbox.config import WebSettings
 from postbox.models import (
     Correspondent,
@@ -61,7 +62,9 @@ LOGIN_ERRORS = {
     "limit": "Регистрация временно закрыта. Достигнут лимит пользователей.",
     "unconfigured": "Вход через Telegram ещё не настроен на этом сервере.",
     "csrf": "Сессия устарела. Обновите страницу и попробуйте снова.",
-    "hub_auth": "Ссылка для входа недействительна или устарела. Вернись в The Hub и открой Postbox снова.",
+    "telegram": "Не удалось войти через Telegram. Попробуйте ещё раз.",
+    "telegram_busy": "Слишком много запросов на вход. Попробуйте через минуту.",
+    "telegram_conflict": "Этот Telegram-аккаунт уже связан с другим журналом.",
 }
 
 _DATE_MONTHS = [
@@ -160,6 +163,7 @@ def _render(
     if context is None:
         context = {}
     context.setdefault("google_enabled", _settings(request).google_enabled)
+    context.setdefault("telegram_enabled", _settings(request).telegram_enabled)
     context.setdefault("request", request)
     context.setdefault("static_version", _settings(request).static_version)
     return templates.TemplateResponse(request, name=name, context=context, status_code=status_code)
@@ -311,8 +315,6 @@ def _pop_flash(request: Request, response: Response) -> str | None:
 @router.get("/login")
 async def login_page(request: Request) -> Response:
     settings = _settings(request)
-    if not settings.hub_bot_url and not settings.google_enabled:
-        logger.warning("Hub Bot login link is disabled; missing config: %s", WebSettings.HUB_BOT_URL_VARIABLE)
     csrf = _csrf_token(request)
     code = request.query_params.get("error")
     response = _render(
@@ -324,7 +326,8 @@ async def login_page(request: Request) -> Response:
             "invite_ready": bool(request.cookies.get(INVITE_COOKIE)),
             "csrf_token": csrf,
             "error": LOGIN_ERRORS.get(code) if code else None,
-            "hub_bot_url": settings.hub_bot_url,
+            "google_enabled": settings.google_enabled,
+            "telegram_enabled": settings.telegram_enabled,
         },
     )
     _set_csrf_cookie(response, csrf, settings)
@@ -369,8 +372,10 @@ async def _approve(session: AsyncSession, user: User, settings: WebSettings) -> 
 
 
 GOOGLE_COOKIE = "postbox_google"
+TELEGRAM_COOKIE = "postbox_telegram"
 # Bound outbound calls per worker without queuing requests behind slow exchanges.
 _google_slots = asyncio.Semaphore(4)
+_telegram_slots = asyncio.Semaphore(4)
 
 
 def _google_start(request: Request, owner_id: int = 0) -> Response:
@@ -465,57 +470,127 @@ async def google_callback(
     return response
 
 
-@router.get("/auth/hub")
-async def hub_auth_callback(
+def _telegram_start(request: Request, owner_id: int = 0) -> Response:
+    settings = _settings(request)
+    if not settings.telegram_enabled:
+        raise HTTPException(404)
+    state, nonce, verifier = (secrets.token_urlsafe(32), secrets.token_urlsafe(32), secrets.token_urlsafe(48))
+    response = RedirectResponse(telegram_authorization_url(settings, state, nonce, verifier), status_code=303)
+    response.set_cookie(
+        TELEGRAM_COOKIE,
+        f"{state}.{nonce}.{verifier}.{owner_id}",
+        max_age=600,
+        path="/auth/telegram/callback",
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+    )
+    return response
+
+
+@router.get("/auth/telegram")
+async def telegram_login(request: Request) -> Response:
+    return _telegram_start(request)
+
+
+@router.post("/auth/telegram/link")
+async def telegram_link(request: Request, csrf_token: Annotated[str, Form()]) -> Response:
+    _verify_csrf(request, csrf_token)
+    return _telegram_start(request, await current_user_id(request))
+
+
+@router.get("/auth/telegram/callback")
+async def telegram_callback(
     request: Request,
     session: Annotated[AsyncSession, Depends(web_session)],
-    token: str = "",
+    state: str = "",
+    code: str = "",
 ) -> Response:
-    """The Hub Bot authentication handoff (GET, signed JWT in query).
-
-    The Hub Bot issues a short-lived JWT that authorizes the user's Telegram identity.
-    This endpoint verifies the JWT and creates a Postbox session.
-    """
     settings = _settings(request)
-    if not settings.hub_auth_secret:
-        logger.warning("Hub auth attempted but HUB_AUTH_SECRET is not configured")
-        return RedirectResponse("/login?error=hub_auth", status_code=303)
-
-    if not token or not token.strip():
-        logger.debug("Hub auth: token is missing or empty")
-        return RedirectResponse("/login?error=hub_auth", status_code=303)
-
-    try:
-        identity = verify_hub_token(token, settings.hub_auth_secret)
-    except HubAuthError as e:
-        logger.warning("Hub auth verification failed: %s", type(e).__name__)
-        return RedirectResponse("/login?error=hub_auth", status_code=303)
-
-    try:
-        existing = await User.find_by_telegram_id(session, identity.telegram_user_id)
-        error = await _registration_error(request, session, existing)
-        if error:
-            response = RedirectResponse(f"/login?error={error}", status_code=303)
-            response.delete_cookie(INVITE_COOKIE)
-            response.headers["Referrer-Policy"] = "no-referrer"
-            return response
-        user = await sync_user_from_hub_claims(session, identity)
-
-        # Apply registration limit policy (same as Telegram auth)
-        if not await _approve(session, user, settings):
-            logger.info("Hub auth: registration limit reached for telegram_id=%d", identity.telegram_user_id)
-            return RedirectResponse("/login?error=limit", status_code=303)
-
-    except (SQLAlchemyError, RuntimeError) as e:
-        await session.rollback()
-        logger.warning("Hub auth user sync failed for telegram_id=%d: %s", identity.telegram_user_id, type(e).__name__)
-        return RedirectResponse("/login?error=hub_auth", status_code=303)
-
-    token_jwt = create_jwt_token(user.id, user.telegram_id, settings.jwt_secret_key)
-    response = RedirectResponse("/", status_code=303)
-    # Set Referrer-Policy to prevent token leakage in Referer header
+    if not settings.telegram_enabled:
+        raise HTTPException(404)
+    response = RedirectResponse("/login?error=telegram", status_code=303)
     response.headers["Referrer-Policy"] = "no-referrer"
-    _set_session_cookie(response, token_jwt, settings)
+    response.delete_cookie(TELEGRAM_COOKIE, path="/auth/telegram/callback")
+    parts = request.cookies.get(TELEGRAM_COOKIE, "").split(".")
+    if len(parts) != 4 or not code or not state or not hmac.compare_digest(parts[0].encode(), state.encode()):
+        return response
+    _, nonce, verifier, owner = parts
+    if owner != "0" and owner != str(await current_user_id(request)):
+        return response
+    if _telegram_slots.locked():
+        response.headers["Location"] = "/login?error=telegram_busy"
+        return response
+    try:
+        async with _telegram_slots:
+            claims = await telegram_identity(settings, code, verifier, nonce)
+        sub = claims["sub"]
+        telegram_id = claims["id"]
+        user = await session.scalar(select(User).where(User.telegram_sub == sub))
+        by_telegram_id = await User.find_by_telegram_id(session, telegram_id)
+        if user and by_telegram_id and user.id != by_telegram_id.id:
+            response.headers["Location"] = "/login?error=telegram_conflict"
+            return response
+        user = user or by_telegram_id
+        name = claims.get("given_name") or claims.get("name") or "Telegram User"
+        username = claims.get("preferred_username")
+        last_name = claims.get("family_name")
+        name = name.strip()[:64] if isinstance(name, str) else "Telegram User"
+        username = username.strip()[:32] if isinstance(username, str) and username.strip() else None
+        last_name = last_name.strip()[:64] if isinstance(last_name, str) and last_name.strip() else None
+        if owner != "0":
+            if user and str(user.id) != owner:
+                response.headers["Location"] = "/login?error=telegram_conflict"
+                return response
+            user = await User.get(session, int(owner))
+            if not user or not user.is_approved() or user.telegram_sub not in (None, sub):
+                return response
+            linked = await session.execute(
+                update(User)
+                .where(
+                    User.id == user.id,
+                    User.telegram_sub.is_(None) | (User.telegram_sub == sub),
+                    User.telegram_id.is_(None) | (User.telegram_id == telegram_id),
+                )
+                .values(telegram_sub=sub, telegram_id=telegram_id)
+                .returning(User.id)
+            )
+            if linked.scalar_one_or_none() is None:
+                response.headers["Location"] = "/login?error=telegram_conflict"
+                return response
+            user.first_name = name
+            user.last_name = last_name
+            user.username = username
+        else:
+            error = await _registration_error(request, session, user)
+            if error:
+                response.headers["Location"] = f"/login?error={error}"
+                response.delete_cookie(INVITE_COOKIE)
+                return response
+            if user is None:
+                user = await User.create(
+                    session,
+                    telegram_id=telegram_id,
+                    telegram_sub=sub,
+                    first_name=name,
+                    last_name=last_name,
+                    username=username,
+                )
+            else:
+                user.telegram_sub = sub
+                user.first_name = name
+                user.last_name = last_name
+                user.username = username
+                await user.save(session)
+        if not await _approve(session, user, settings):
+            response.headers["Location"] = "/login?error=limit"
+            return response
+    except httpx.HTTPError, jwt.PyJWTError, ValueError, KeyError, TypeError, SQLAlchemyError:
+        await session.rollback()
+        logger.warning("Telegram authentication failed")
+        return response
+    response.headers["Location"] = "/"
+    _set_session_cookie(response, create_jwt_token(user.id, user.telegram_id, settings.jwt_secret_key), settings)
     return response
 
 

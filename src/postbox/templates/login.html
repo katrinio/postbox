@@ -9,18 +9,16 @@
     <h1 id="auth-title">Личный журнал бумажных писем</h1>
     {% if google_enabled %}
     <a class="auth-hub-button" href="/auth/google">Войти через Google</a>
-    {% else %}
-    <p class="auth-lead">Откройте журнал через The Hub.</p>
+    {% endif %}
+    {% if telegram_enabled %}
+    <a class="auth-hub-button" href="/auth/telegram">Войти через Telegram</a>
+    {% endif %}
+    {% if not google_enabled and not telegram_enabled %}
+    <p class="auth-lead">Вход пока не настроен.</p>
     {% endif %}
 
     {% if error %}
     <p class="auth-error" role="alert">{{ error }}</p>
-    {% endif %}
-
-    {% if hub_bot_url %}
-    <a class="auth-hub-button" href="{{ hub_bot_url }}" rel="noopener noreferrer">Открыть The Hub</a>
-    {% elif not google_enabled %}
-    <p class="auth-note">Вход через The Hub Bot пока не настроен.</p>
     {% endif %}
 
     {% if invite_enabled %}
@@ -35,7 +33,7 @@
       </form>
     </details>
     {% if invite_ready %}
-    <p class="auth-note">Войдите через Google или The Hub, чтобы проверить код и создать журнал.</p>
+    <p class="auth-note">Войдите через Google или Telegram, чтобы проверить код и создать журнал.</p>
     {% endif %}
     {% endif %}
 

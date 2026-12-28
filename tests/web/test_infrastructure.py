@@ -6,7 +6,7 @@ from .conftest import (
     _login,
     app_client,
     build_settings,
-    create_hub_auth_url,
+    telegram_login,
 )
 
 
@@ -153,10 +153,10 @@ async def test_no_bearer_auth_path(tmp_path) -> None:
 async def test_registration_limit_is_preserved(tmp_path) -> None:
     settings = build_settings(tmp_path, registration_limit=1)
     async with app_client(settings) as client:
-        first = await client.get(create_hub_auth_url(100))
+        first = await telegram_login(client, 100)
         assert first.status_code == 303
         assert first.headers["location"] == "/"
-        second = await client.get(create_hub_auth_url(200))
+        second = await telegram_login(client, 200)
     assert second.status_code == 303
     assert second.headers["location"] == "/login?error=limit"
 

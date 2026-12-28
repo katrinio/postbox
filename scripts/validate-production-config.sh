@@ -25,20 +25,32 @@ else
     echo "✅ JWT_SECRET_KEY is set and long enough"
 fi
 
-# Check: Telegram bot token must be injected for production auth.
-if [[ -z "${POSTBOX_BOT_TOKEN:-}" ]]; then
-    echo "❌ ERROR: POSTBOX_BOT_TOKEN is not set"
-    ERRORS=$((ERRORS + 1))
-else
-    echo "✅ POSTBOX_BOT_TOKEN is set"
+# Require at least one complete provider and reject partial configurations.
+GOOGLE_CONFIGURED=0
+if [[ -n "${POSTBOX_GOOGLE_CLIENT_ID:-}${POSTBOX_GOOGLE_CLIENT_SECRET:-}${POSTBOX_GOOGLE_REDIRECT_URI:-}" ]]; then
+    if [[ -z "${POSTBOX_GOOGLE_CLIENT_ID:-}" || -z "${POSTBOX_GOOGLE_CLIENT_SECRET:-}" || -z "${POSTBOX_GOOGLE_REDIRECT_URI:-}" ]]; then
+        echo "❌ ERROR: Google login requires client ID, secret, and redirect URI"
+        ERRORS=$((ERRORS + 1))
+    else
+        echo "✅ Google login is configured"
+        GOOGLE_CONFIGURED=1
+    fi
 fi
 
-# Check: Hub shared secret must be injected for Hub handoff.
-if [[ -z "${HUB_AUTH_SECRET:-}" ]]; then
-    echo "❌ ERROR: HUB_AUTH_SECRET is not set"
+TELEGRAM_CONFIGURED=0
+if [[ -n "${POSTBOX_TELEGRAM_CLIENT_ID:-}${POSTBOX_TELEGRAM_CLIENT_SECRET:-}${POSTBOX_TELEGRAM_REDIRECT_URI:-}" ]]; then
+    if [[ -z "${POSTBOX_TELEGRAM_CLIENT_ID:-}" || -z "${POSTBOX_TELEGRAM_CLIENT_SECRET:-}" || -z "${POSTBOX_TELEGRAM_REDIRECT_URI:-}" ]]; then
+        echo "❌ ERROR: Telegram login requires client ID, secret, and redirect URI"
+        ERRORS=$((ERRORS + 1))
+    else
+        echo "✅ Telegram login is configured"
+        TELEGRAM_CONFIGURED=1
+    fi
+fi
+
+if [[ $GOOGLE_CONFIGURED -eq 0 && $TELEGRAM_CONFIGURED -eq 0 ]]; then
+    echo "❌ ERROR: Configure Google or Telegram login"
     ERRORS=$((ERRORS + 1))
-else
-    echo "✅ HUB_AUTH_SECRET is set"
 fi
 
 # Check: PUBLIC_URL must be set

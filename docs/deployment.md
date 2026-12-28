@@ -15,7 +15,8 @@ This guide covers deploying Postbox to a VPS using Docker Compose and nginx reve
               │  0.0.0.0:8000 (→ host 8014)│
               │                            │
               │  ├── /login                │
-              │  ├── /auth/hub             │
+              │  ├── /auth/google          │
+              │  ├── /auth/telegram        │
               │  ├── /logout               │
               │  ├── / (journal)           │
               │  ├── /static/...           │
@@ -39,7 +40,7 @@ This guide covers deploying Postbox to a VPS using Docker Compose and nginx reve
 - nginx reverse proxy (configured outside this repository)
 - curl or equivalent for health checks
 - Infisical CLI configured for Machine Identity Universal Auth
-- The Hub Bot deployment with matching `HUB_AUTH_SECRET`
+- Google OAuth and Telegram Login credentials
 
 ## Initial Setup
 
@@ -63,9 +64,6 @@ Create `.env` with non-secret production configuration:
 
 ```bash
 cat > .env << 'EOF'
-# Hub Bot integration
-HUB_BOT_URL=https://t.me/replace-with-hub-bot?start=postbox
-
 # Session security
 POSTBOX_COOKIE_SECURE=true
 POSTBOX_DEV_LOGIN=false
@@ -86,8 +84,9 @@ EOF
 chmod 600 .env
 ```
 
-Store `POSTBOX_JWT_SECRET_KEY`, `POSTBOX_BOT_TOKEN`, and `HUB_AUTH_SECRET`
-in Infisical environment `prod`, path `/postbox`. Store the Machine Identity
+Store `POSTBOX_JWT_SECRET_KEY`, both providers' client secrets and IDs, and the
+registered callback URLs in Infisical environment `prod`, path `/postbox`.
+Store the Machine Identity
 bootstrap configuration outside the repository:
 
 ```bash
@@ -133,9 +132,25 @@ For local testing, register the loopback callback from `.env.example` with a sep
 Use the same host in the browser and the callback. If the consent screen is in testing mode,
 add the Google account as a test user. The login button appears when all three values are set.
 
-Existing users should first sign in through The Hub and choose **Привязать Google** in the header.
-Signing in directly with an unlinked Google account creates a separate journal, subject to the
-registration limit. Accounts are never matched by name or email.
+Existing Telegram users can sign in directly with Telegram and then choose
+**Привязать Google** in the header to attach Google to the same journal.
+Signing in with an unlinked Google account creates a separate journal, subject to
+the registration limit. Accounts are never matched by name or email.
+
+#### Telegram sign-in
+
+Create or select the Hub Bot's Login Widget client in BotFather, then allow
+`https://postbox.finpipe.net` and the exact callback URL below. Add these values
+to `prod /postbox` in Infisical and redeploy:
+
+```dotenv
+POSTBOX_TELEGRAM_CLIENT_ID=your-client-id
+POSTBOX_TELEGRAM_CLIENT_SECRET=your-client-secret
+POSTBOX_TELEGRAM_REDIRECT_URI=https://postbox.finpipe.net/auth/telegram/callback
+```
+
+The deployment passes these three values into the Postbox container. Hub Bot's
+menu remains a regular link to the Postbox login page.
 
 ### 4. Create Data Directories
 
@@ -449,13 +464,14 @@ git reset --hard <commit-hash>
 ./scripts/deploy.sh
 ```
 
-## Hub Bot Login Configuration
+## Login Configuration
 
 ### Production checklist
 
-Authentication uses The Hub Bot:
-- `HUB_AUTH_SECRET` is available from Infisical for Hub handoff
-- `HUB_BOT_URL` points to the Hub Bot Postbox entry point, for example `https://t.me/<hub-bot>?start=postbox`
+Authentication is handled directly by Google and Telegram:
+- Google OAuth callback is registered as `https://postbox.finpipe.net/auth/google/callback`
+- Telegram Login callback is allowlisted in BotFather as `https://postbox.finpipe.net/auth/telegram/callback`
+- Provider client IDs and secrets are available to the Postbox service through Infisical
 - `POSTBOX_JWT_SECRET_KEY` is strong (32+ chars)
 - `POSTBOX_COOKIE_SECURE=true` (cookies require HTTPS)
 - `POSTBOX_DEV_LOGIN=false` (no dev bypass in production)

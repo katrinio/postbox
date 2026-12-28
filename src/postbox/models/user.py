@@ -20,6 +20,7 @@ class User(ActiveRecord):
     __tablename__ = "users"
 
     telegram_id: Mapped[int | None] = mapped_column(BigInteger, unique=True, index=True)
+    telegram_sub: Mapped[str | None] = mapped_column(String(255), unique=True)
     google_sub: Mapped[str | None] = mapped_column(String(255), unique=True)
     username: Mapped[str | None] = mapped_column(String(32))
     first_name: Mapped[str] = mapped_column(String(64), nullable=False)
