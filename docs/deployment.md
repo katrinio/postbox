@@ -73,6 +73,8 @@ POSTBOX_DEV_LOGIN=false
 # Configuration
 POSTBOX_DATABASE_URL=sqlite+aiosqlite:////data/postbox.db
 POSTBOX_REGISTRATION_LIMIT=5
+POSTBOX_REGISTRATION_MODE=invite
+POSTBOX_DAILY_REGISTRATION_LIMIT=3
 POSTBOX_LOG_LEVEL=INFO
 
 # Uvicorn
@@ -99,6 +101,41 @@ INFISICAL_PROJECT_ID=...
 
 chmod 600 ~/.config/infisical/postbox-auth.env
 ```
+
+#### Registration
+
+The default `invite` mode requires an invitation for a new journal through either provider.
+Generate one code on the VPS from the Postbox directory after applying migrations.
+
+```bash
+docker compose exec -T postbox /opt/venv/bin/python -m postbox.auth.invitations
+```
+
+Send the code privately. It expires after 24 hours and is redeemed once. On /login,
+choose **Создать журнал по приглашению**, enter the code, then sign in within 10 minutes.
+`closed` blocks new journals. `open` allows up to `POSTBOX_DAILY_REGISTRATION_LIMIT` new
+journals per UTC day. All modes enforce the total limit and allow existing approved users.
+For local development with a new database, set `POSTBOX_REGISTRATION_MODE=open` explicitly.
+
+#### Optional Google sign-in
+
+Create a Web application OAuth client in [Google Auth Platform](https://console.cloud.google.com/auth/clients).
+Register the exact HTTPS callback URL under Authorized redirect URIs. Set the following keys
+in Infisical under `prod /postbox` and redeploy.
+
+```dotenv
+POSTBOX_GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+POSTBOX_GOOGLE_CLIENT_SECRET=your-client-secret
+POSTBOX_GOOGLE_REDIRECT_URI=https://postbox.finpipe.net/auth/google/callback
+```
+
+For local testing, register the loopback callback from `.env.example` with a separate client.
+Use the same host in the browser and the callback. If the consent screen is in testing mode,
+add the Google account as a test user. The login button appears when all three values are set.
+
+Existing users should first sign in through The Hub and choose **Привязать Google** in the header.
+Signing in directly with an unlinked Google account creates a separate journal, subject to the
+registration limit. Accounts are never matched by name or email.
 
 ### 4. Create Data Directories
 
@@ -148,6 +185,25 @@ There is no longer a separate frontend upstream.
 Example `/etc/nginx/sites-available/postbox.finpipe.net`:
 
 ```nginx
+# These directives belong in the http context, outside the server blocks.
+# An empty limit key excludes ordinary journal requests and static assets.
+map $uri $postbox_auth_ip {
+    default "";
+    ~^/(auth/|login$) $binary_remote_addr;
+}
+map $uri $postbox_auth_service {
+    default "";
+    ~^/(auth/|login$) postbox;
+}
+limit_req_zone $postbox_auth_ip zone=postbox_auth_ip:1m rate=12r/m;
+limit_req_zone $postbox_auth_service zone=postbox_auth_total:1m rate=5r/s;
+
+# Keep bearer tokens and OAuth codes out of access logs.
+map $uri $postbox_log_request {
+    default 1;
+    ~^/auth/ 0;
+}
+
 upstream postbox {
     server 127.0.0.1:8014;
 }
@@ -179,6 +235,10 @@ server {
 
     # All traffic to the Python application
     location / {
+        access_log /var/log/nginx/access.log combined if=$postbox_log_request;
+        limit_req zone=postbox_auth_ip burst=6 nodelay;
+        limit_req zone=postbox_auth_total burst=10 nodelay;
+        limit_req_status 429;
         proxy_pass http://postbox;
 
         proxy_set_header Host $host;
@@ -199,6 +259,12 @@ server {
     }
 }
 ```
+
+The login limits apply to both Google and Hub. They assume nginx receives client traffic
+directly. Behind another proxy, configure the real client IP using only trusted proxy
+addresses before enabling the per-IP limit. The application also caps concurrent Google
+exchanges at four per worker. These limits protect the application from request bursts.
+For attacks saturating the VPS network link, use upstream DDoS protection.
 
 ### Enable and Test
 

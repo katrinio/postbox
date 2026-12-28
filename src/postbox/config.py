@@ -49,6 +49,15 @@ class WebSettings:
     jwt_secret_key: str
     log_level: str = "INFO"
     registration_limit: int = 5
+    registration_mode: str = "invite"
+    daily_registration_limit: int = 3
+
+    def __post_init__(self) -> None:
+        if self.registration_mode not in {"closed", "invite", "open"}:
+            raise ConfigurationError("POSTBOX_REGISTRATION_MODE must be closed, invite or open")
+        if self.daily_registration_limit < 1:
+            raise ConfigurationError("POSTBOX_DAILY_REGISTRATION_LIMIT must be positive")
+
     # Session cookie: Secure is on by default and only disabled for local dev/test.
     cookie_secure: bool = True
     # Dev login: when true, a password-less dev login form is accepted. Off by
@@ -60,6 +69,10 @@ class WebSettings:
     # If absent, Hub authentication is disabled.
     hub_auth_secret: str | None = None
     hub_bot_url: str | None = None
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = ""
+
     # Static asset version: appended to CSS/JS URLs as ?v=<static_version>
     # Changes on every release to force browser refresh. Defaults to git SHA.
     static_version: str = ""
@@ -73,6 +86,10 @@ class WebSettings:
     HUB_AUTH_SECRET_VARIABLE: ClassVar[str] = "HUB_AUTH_SECRET"
     HUB_BOT_URL_VARIABLE: ClassVar[str] = "HUB_BOT_URL"
     STATIC_VERSION_VARIABLE: ClassVar[str] = "POSTBOX_STATIC_VERSION"
+
+    @property
+    def google_enabled(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret and self.google_redirect_uri)
 
     @classmethod
     def from_env(cls, env_file: str | Path = ".env") -> WebSettings:
@@ -95,6 +112,11 @@ class WebSettings:
         except ValueError:
             registration_limit = 5
 
+        try:
+            daily_limit = int(os.getenv("POSTBOX_DAILY_REGISTRATION_LIMIT", "3"))
+        except ValueError as exc:
+            raise ConfigurationError("Invalid POSTBOX_DAILY_REGISTRATION_LIMIT") from exc
+
         static_version = os.getenv(cls.STATIC_VERSION_VARIABLE, "").strip()
         if not static_version:
             static_version = _get_default_static_version()
@@ -104,9 +126,14 @@ class WebSettings:
             jwt_secret_key=jwt_secret,
             log_level=log_level,
             registration_limit=registration_limit,
+            registration_mode=os.getenv("POSTBOX_REGISTRATION_MODE", "invite").strip(),
+            daily_registration_limit=daily_limit,
             cookie_secure=_env_bool(cls.COOKIE_SECURE_VARIABLE, default=True),
             dev_login=_env_bool(cls.DEV_LOGIN_VARIABLE, default=False),
             hub_auth_secret=os.getenv(cls.HUB_AUTH_SECRET_VARIABLE, "").strip() or None,
             hub_bot_url=os.getenv(cls.HUB_BOT_URL_VARIABLE, "").strip() or None,
+            google_client_id=os.getenv("POSTBOX_GOOGLE_CLIENT_ID", "").strip(),
+            google_client_secret=os.getenv("POSTBOX_GOOGLE_CLIENT_SECRET", "").strip(),
+            google_redirect_uri=os.getenv("POSTBOX_GOOGLE_REDIRECT_URI", "").strip(),
             static_version=static_version,
         )

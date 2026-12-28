@@ -10,7 +10,7 @@ import jwt
 
 def create_jwt_token(
     user_id: int,
-    telegram_id: int,
+    telegram_id: int | None,
     secret_key: str,
     expires_in_days: int = 365,
 ) -> str:

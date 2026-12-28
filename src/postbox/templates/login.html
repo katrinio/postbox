@@ -7,7 +7,11 @@
   <section class="auth-card" aria-labelledby="auth-title">
     <p class="eyebrow">Postbox</p>
     <h1 id="auth-title">Личный журнал бумажных писем</h1>
+    {% if google_enabled %}
+    <a class="auth-hub-button" href="/auth/google">Войти через Google</a>
+    {% else %}
     <p class="auth-lead">Откройте журнал через The Hub.</p>
+    {% endif %}
 
     {% if error %}
     <p class="auth-error" role="alert">{{ error }}</p>
@@ -15,8 +19,24 @@
 
     {% if hub_bot_url %}
     <a class="auth-hub-button" href="{{ hub_bot_url }}" rel="noopener noreferrer">Открыть The Hub</a>
-    {% else %}
+    {% elif not google_enabled %}
     <p class="auth-note">Вход через The Hub Bot пока не настроен.</p>
+    {% endif %}
+
+    {% if invite_enabled %}
+    <details {% if request.query_params.get("error") == "invite" %}open{% endif %}>
+      <summary>Создать журнал по приглашению</summary>
+      <form class="auth-form" method="post" action="/login/invite">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <label>Код приглашения
+          <input name="code" required maxlength="32" autocomplete="off" spellcheck="false" />
+        </label>
+        <button class="ghost-button" type="submit">Продолжить</button>
+      </form>
+    </details>
+    {% if invite_ready %}
+    <p class="auth-note">Войдите через Google или The Hub, чтобы проверить код и создать журнал.</p>
+    {% endif %}
     {% endif %}
 
     {% if dev_login %}

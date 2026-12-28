@@ -51,6 +51,8 @@ def build_settings(tmp_path: Path, **overrides) -> WebSettings:
         database_url=f"sqlite+aiosqlite:///{tmp_path / 'web.db'}",
         jwt_secret_key=JWT_SECRET,
         registration_limit=5,
+        registration_mode="open",
+        daily_registration_limit=5,
         hub_auth_secret=HUB_AUTH_SECRET,
         cookie_secure=False,
         dev_login=False,
