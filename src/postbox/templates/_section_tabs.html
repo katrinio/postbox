@@ -2,5 +2,5 @@
 <nav class="section-tabs" aria-label="Разделы">
   <a class="section-tabs__link{% if path == '/' or path.startswith('/mail') %} section-tabs__link--active{% endif %}" href="/" {% if path == '/' or path.startswith('/mail') %}aria-current="page"{% endif %}>Журнал</a>
   <a class="section-tabs__link{% if path.startswith('/correspondent') %} section-tabs__link--active{% endif %}" href="/correspondents" {% if path.startswith('/correspondent') %}aria-current="page"{% endif %}>Адресная</a>
-  <a class="section-tabs__link{% if path == '/map' %} section-tabs__link--active{% endif %}" href="/map" {% if path == '/map' %}aria-current="page"{% endif %}>Карта</a>
+  <a class="section-tabs__link{% if path == '/map' %} section-tabs__link--active{% endif %}" href="/map" {% if path == '/map' %}aria-current="page"{% endif %}>Карта · <b class="section-tabs__beta">beta</b></a>
 </nav>

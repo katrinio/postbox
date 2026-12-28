@@ -142,9 +142,9 @@ class MailItem(ActiveRecord):
     def normalize_note(note: str) -> str:
         normalized = note.strip()
         if not normalized:
-            raise MailNoteError("mail note cannot be empty")
+            raise MailNoteError("Заметка не может быть пустой.")
         if len(normalized) > MAX_NOTE_LENGTH:
-            raise MailNoteError("mail note is too long")
+            raise MailNoteError(f"Заметка слишком длинная (максимум {MAX_NOTE_LENGTH} символов).")
         return normalized
 
     @staticmethod
@@ -155,10 +155,10 @@ class MailItem(ActiveRecord):
         if not normalized:
             return None
         if len(normalized) != 2 or not normalized.isascii() or not normalized.isalpha():
-            raise MailGeographyError("country code must be exactly 2 ASCII letters")
+            raise MailGeographyError("Выберите страну из списка.")
         code_upper = normalized.upper()
         if pycountry.countries.get(alpha_2=code_upper) is None:
-            raise MailGeographyError(f"country code '{code_upper}' is not a valid ISO 3166-1 alpha-2 code")
+            raise MailGeographyError(f"Неизвестная страна: {code_upper}. Выберите страну из списка.")
         return code_upper
 
     @staticmethod
@@ -169,7 +169,7 @@ class MailItem(ActiveRecord):
         if not normalized:
             return None
         if len(normalized) > MAX_CITY_LENGTH:
-            raise MailGeographyError(f"city is too long (maximum {MAX_CITY_LENGTH} characters)")
+            raise MailGeographyError(f"Название города слишком длинное (максимум {MAX_CITY_LENGTH} символов).")
         return normalized
 
     @classmethod

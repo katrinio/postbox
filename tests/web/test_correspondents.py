@@ -506,8 +506,8 @@ async def test_delete_correspondent_keeps_mail_and_allows_reassign(tmp_path) -> 
     assert unassigned_mail.correspondent_id is None
     assert mail is not None
     assert mail.correspondent_id == new_contact.id
-    assert "Deleted contact" in journal.text
-    assert "Deleted contact" in detail.text
+    assert "Контакт удалён" in journal.text
+    assert "Контакт удалён" in detail.text
     assert "Keep me" in detail.text
     assert edit.status_code == 200
     assert update.status_code == 303
@@ -529,9 +529,9 @@ async def test_delete_correspondent_dialog_is_on_detail_page(tmp_path) -> None:
 
             detail = await client.get(f"/correspondent/{correspondent_id}")
 
-    assert "Delete contact?" in detail.text
-    assert "This contact will be removed from your address book." in detail.text
-    assert "Existing letters will remain in your journal." in detail.text
+    assert "Удалить контакт?" in detail.text
+    assert "Контакт исчезнет из адресной книги." in detail.text
+    assert "Письма останутся в журнале." in detail.text
     assert f'action="/correspondent/{correspondent_id}/delete"' in detail.text
     assert "data-delete-contact-cancel" in detail.text
     assert "cancel.focus()" in detail.text

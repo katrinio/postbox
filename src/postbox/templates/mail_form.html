@@ -15,11 +15,11 @@
       <div class="radio-group">
         <label class="radio-label">
           <input type="radio" name="direction" value="outgoing" {% if values.direction == "outgoing" %}checked{% endif %} />
-          <span>Я отправила</span>
+          <span>Отправлено</span>
         </label>
         <label class="radio-label">
           <input type="radio" name="direction" value="incoming" {% if values.direction == "incoming" %}checked{% endif %} />
-          <span>Я получила</span>
+          <span>Получено</span>
         </label>
       </div>
       {% if errors.direction %}<p class="field-error">{{ errors.direction }}</p>{% endif %}
@@ -70,7 +70,7 @@
             id="origin_city"
             name="origin_city"
             value="{{ values.origin_city }}"
-            placeholder="Berlin"
+            placeholder="Берлин"
             autocomplete="off"
             {% if errors.origin_city %}aria-invalid="true" aria-describedby="err-origin-city"{% endif %}
           />
@@ -82,7 +82,7 @@
             type="text"
             id="origin_country_display"
             class="country-input"
-            placeholder="Germany"
+            placeholder="Германия"
             autocomplete="off"
             data-field="origin_country"
             {% if errors.origin_country %}aria-invalid="true" aria-describedby="err-origin-country"{% endif %}
@@ -104,7 +104,7 @@
             id="destination_city"
             name="destination_city"
             value="{{ values.destination_city }}"
-            placeholder="Paris"
+            placeholder="Париж"
             autocomplete="off"
             {% if errors.destination_city %}aria-invalid="true" aria-describedby="err-destination-city"{% endif %}
           />
@@ -116,7 +116,7 @@
             type="text"
             id="destination_country_display"
             class="country-input"
-            placeholder="France"
+            placeholder="Франция"
             autocomplete="off"
             data-field="destination_country"
             {% if errors.destination_country %}aria-invalid="true" aria-describedby="err-destination-country"{% endif %}
@@ -158,6 +158,7 @@ document.querySelectorAll('.country-input').forEach(input => {
   function renderDropdown(query) {
     const filtered = countriesData.filter(c =>
       c.name.toLowerCase().includes(query.toLowerCase()) ||
+      c.en.toLowerCase().includes(query.toLowerCase()) ||
       c.code.toLowerCase().includes(query.toLowerCase())
     );
 

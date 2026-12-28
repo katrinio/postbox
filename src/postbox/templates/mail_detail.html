@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}{% if item.correspondent %}{{ item.correspondent.name }}{% else %}Deleted contact{% endif %} — Postbox{% endblock %}
+{% block title %}{% if item.correspondent %}{{ item.correspondent.name }}{% else %}Контакт удалён{% endif %} — Postbox{% endblock %}
 
 {% block content %}
 <section class="detail-screen">
@@ -25,7 +25,7 @@
           {% if item.correspondent %}
           <a class="detail-name__link" href="/correspondent/{{ item.correspondent.id }}">{{ item.correspondent.name }}</a>
           {% else %}
-          <span class="detail-name__removed">Deleted contact</span>
+          <span class="detail-name__removed">Контакт удалён</span>
           {% endif %}
         </h1>
         <p class="detail-direction">{% if item.direction.value == "incoming" %}Входящее письмо{% else %}Исходящее письмо{% endif %}</p>
@@ -69,7 +69,7 @@
       </a>
       <form class="inline-form" method="post" action="/mail/{{ item.id }}/delete" onsubmit="return confirm('Удалить эту запись?');">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-        <button class="ghost-button" type="submit">Удалить</button>
+        <button class="quiet-button" type="submit">Удалить</button>
       </form>
     </div>
   </div>

@@ -33,8 +33,9 @@ for (const [key, links] of groups) {
   svg.append(path)
   const detail = document.createElement('details')
   const title = document.createElement('summary')
+  const {fromName, toName} = links[0].dataset
   title.className = `mail-map__group mail-map__group--${direction}`
-  title.textContent = `${incoming ? '↙' : '↗'} ${from === to ? from : from+' → '+to} · ${links.length}`
+  title.textContent = `${incoming ? '↙' : '↗'} ${from === to ? fromName : fromName+' → '+toName} · ${links.length}`
   detail.append(title,...links)
   list.append(detail)
   path.onclick = () => {

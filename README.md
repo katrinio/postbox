@@ -42,3 +42,4 @@ Then open http://localhost:8000/login
 - [Python packaging](docs/python-packaging.md) — wheel-based build flow
 - [Visual direction](docs/design.md)
 - [Contributing](docs/contributing.md)
+- [Ideas](docs/ideas.md) — ideas not yet decided (in Russian)

@@ -14,11 +14,16 @@
   </svg>
   <p class="mail-map__legend"><span class="mail-map__swatch mail-map__swatch--incoming"></span> Полученные · <span class="mail-map__swatch mail-map__swatch--outgoing"></span> Отправленные</p>
   {% if not journal.items %}<p>Писем нет</p>{% endif %}
+  {% if journal.items and not (journal.items | selectattr("origin_country_code") | selectattr("destination_country_code") | list) %}
+  <p class="mail-map__hint">Укажите страны «Откуда» и «Куда» в письмах, чтобы увидеть маршруты.</p>
+  {% endif %}
   <div id="routes">
     {% for item in journal.items %}
     <a class="back-link mail-map__item" href="/mail/{{ item.id }}"
        data-from="{{ item.origin_country_code or '' }}" data-to="{{ item.destination_country_code or '' }}"
-       data-direction="{{ item.direction.value }}">
+       data-direction="{{ item.direction.value }}"
+       data-from-name="{{ country_name(item.origin_country_code) if item.origin_country_code else '' }}"
+       data-to-name="{{ country_name(item.destination_country_code) if item.destination_country_code else '' }}">
       {{ '↙' if item.direction.value == 'incoming' else '↗' }}
       {{ item.correspondent.name if item.correspondent else 'Контакт удалён' }} · {{ format_date(item.journal_date) }}
       {{ format_route(item) }}
