@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 from sqlalchemy import create_engine, pool
 from sqlalchemy.engine import make_url
 
+from postbox.admin import app_settings  # noqa: F401
 from postbox.auth.invitations import invitations  # noqa: F401
 from postbox.database.base import Base
 from postbox.models import Correspondent, MailItem, User  # noqa: F401

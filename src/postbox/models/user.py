@@ -27,6 +27,7 @@ class User(ActiveRecord):
     last_name: Mapped[str | None] = mapped_column(String(64))
     language_code: Mapped[str | None] = mapped_column(String(16))
     approved_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    disabled_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
     correspondents: Mapped[list[Correspondent]] = relationship(
         back_populates="owner",

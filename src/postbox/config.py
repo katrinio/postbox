@@ -51,6 +51,8 @@ class WebSettings:
     registration_limit: int = 5
     registration_mode: str = "invite"
     daily_registration_limit: int = 3
+    # Bearer token of the cockpit admin API; empty turns the API off.
+    admin_token: str = ""
 
     def __post_init__(self) -> None:
         if self.registration_mode not in {"closed", "invite", "open"}:
@@ -129,6 +131,7 @@ class WebSettings:
             registration_limit=registration_limit,
             registration_mode=os.getenv("POSTBOX_REGISTRATION_MODE", "invite").strip(),
             daily_registration_limit=daily_limit,
+            admin_token=os.getenv("POSTBOX_ADMIN_TOKEN", "").strip(),
             cookie_secure=_env_bool(cls.COOKIE_SECURE_VARIABLE, default=True),
             dev_login=_env_bool(cls.DEV_LOGIN_VARIABLE, default=False),
             google_client_id=os.getenv("POSTBOX_GOOGLE_CLIENT_ID", "").strip(),

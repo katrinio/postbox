@@ -15,6 +15,7 @@ services:
       POSTBOX_REGISTRATION_MODE: ${POSTBOX_REGISTRATION_MODE:-invite}
       POSTBOX_DAILY_REGISTRATION_LIMIT: ${POSTBOX_DAILY_REGISTRATION_LIMIT:-3}
       POSTBOX_REGISTRATION_LIMIT: ${POSTBOX_REGISTRATION_LIMIT:-5}
+      POSTBOX_ADMIN_TOKEN: ${POSTBOX_ADMIN_TOKEN:-}
       POSTBOX_LOG_LEVEL: ${POSTBOX_LOG_LEVEL:-INFO}
       POSTBOX_COOKIE_SECURE: ${POSTBOX_COOKIE_SECURE:-true}
       POSTBOX_DEV_LOGIN: ${POSTBOX_DEV_LOGIN:-false}
@@ -28,6 +29,8 @@ services:
       POSTBOX_API_RELOAD: "false"
     volumes:
       - ./data:/data
+    # hub: cockpit reaches the admin API at http://postbox:8000 without going through nginx.
+    networks: [default, hub]
     healthcheck:
       test: curl --fail --silent http://127.0.0.1:8000/api/ready
       interval: 30s
@@ -39,3 +42,7 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+networks:
+  hub:
+    external: true

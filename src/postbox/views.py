@@ -25,6 +25,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import RedirectResponse, Response
 
+from postbox import admin
+from postbox.admin import registration_mode
 from postbox.auth import create_jwt_token, decode_jwt_token
 from postbox.auth.google import authorization_url, google_identity
 from postbox.auth.invitations import redeem
@@ -60,7 +62,8 @@ LOGIN_ERRORS = {
     "signature": "Не удалось проверить вход через Telegram. Попробуйте ещё раз.",
     "closed": "Регистрация закрыта. Если у вас уже есть журнал, войдите как обычно.",
     "invite": "Для нового журнала нужен действующий код приглашения.",
-    "limit": "Регистрация временно закрыта. Достигнут лимит пользователей.",
+    "limit": "Заявка принята. Журнал откроется, когда её одобрят.",
+    "disabled": "Доступ к журналу отключён.",
     "unconfigured": "Вход через Telegram ещё не настроен на этом сервере.",
     "csrf": "Сессия устарела. Обновите страницу и попробуйте снова.",
     "telegram": "Не удалось войти через Telegram. Попробуйте ещё раз.",
@@ -201,9 +204,9 @@ async def current_user(
     user_id: Annotated[int, Depends(current_user_id)],
     session: Annotated[AsyncSession, Depends(web_session)],
 ) -> User:
-    """Load the authenticated user; a deleted account counts as logged out."""
+    """Load the authenticated user; a deleted or disabled account counts as logged out."""
     user = await User.get(session, user_id)
-    if user is None:
+    if user is None or user.disabled_at is not None:
         raise NotAuthenticated
     return user
 
@@ -361,7 +364,7 @@ def _flash(request: Request) -> str | None:
 
 
 @router.get("/login")
-async def login_page(request: Request) -> Response:
+async def login_page(request: Request, session: Annotated[AsyncSession, Depends(web_session)]) -> Response:
     settings = _settings(request)
     csrf = _csrf_token(request)
     code = request.query_params.get("error")
@@ -370,7 +373,7 @@ async def login_page(request: Request) -> Response:
         "login.html",
         {
             "dev_login": settings.dev_login,
-            "invite_enabled": settings.registration_mode == "invite",
+            "invite_enabled": await registration_mode(session, settings) == "invite",
             "invite_ready": bool(request.cookies.get(INVITE_COOKIE)),
             "csrf_token": csrf,
             "error": LOGIN_ERRORS.get(code) if code else None,
@@ -383,11 +386,9 @@ async def login_page(request: Request) -> Response:
 INVITE_COOKIE = "postbox_invite"
 
 
-@router.post("/login/invite")
-async def submit_invite(request: Request, csrf_token: Annotated[str, Form()], code: Annotated[str, Form()]) -> Response:
-    _verify_csrf(request, csrf_token)
+async def _keep_invite(request: Request, session: AsyncSession, code: str) -> Response:
     settings = _settings(request)
-    if settings.registration_mode != "invite":
+    if await registration_mode(session, settings) != "invite":
         raise HTTPException(404)
     code = code.strip()
     if len(code) != 32 or not code.isascii() or not code.replace("-", "").replace("_", "").isalnum():
@@ -397,10 +398,29 @@ async def submit_invite(request: Request, csrf_token: Annotated[str, Form()], co
     return response
 
 
+@router.post("/login/invite")
+async def submit_invite(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(web_session)],
+    csrf_token: Annotated[str, Form()],
+    code: Annotated[str, Form()],
+) -> Response:
+    _verify_csrf(request, csrf_token)
+    return await _keep_invite(request, session, code)
+
+
+@router.get("/invite/{code}")
+async def invite_link(request: Request, session: Annotated[AsyncSession, Depends(web_session)], code: str) -> Response:
+    """An invitation link issued from cockpit: keeps the code for the next sign-in."""
+    return await _keep_invite(request, session, code)
+
+
 async def _registration_error(request: Request, session: AsyncSession, user: User | None) -> str | None:
+    if user and user.disabled_at is not None:
+        return "disabled"
     if user and user.is_approved():
         return None
-    mode = _settings(request).registration_mode
+    mode = await registration_mode(session, _settings(request))
     if mode == "closed":
         return "closed"
     if mode == "invite" and not await redeem(session, request.cookies.get(INVITE_COOKIE, "")):
@@ -409,9 +429,11 @@ async def _registration_error(request: Request, session: AsyncSession, user: Use
 
 
 async def _approve(session: AsyncSession, user: User, settings: WebSettings) -> bool:
-    daily = settings.daily_registration_limit if settings.registration_mode == "open" else None
+    mode = await registration_mode(session, settings)
+    daily = settings.daily_registration_limit if mode == "open" else None
     if not await user.approve_within_limit(session, limit=settings.registration_limit, daily_limit=daily):
-        await session.rollback()
+        # Over a limit the user stays pending, so cockpit can approve them.
+        await session.commit()
         return False
     await session.commit()
     return True
@@ -1258,3 +1280,4 @@ def register_web(app: FastAPI) -> None:
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     app.add_exception_handler(NotAuthenticated, _redirect_to_login)
     app.include_router(router)
+    app.include_router(admin.router)
