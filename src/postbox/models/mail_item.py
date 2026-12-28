@@ -70,25 +70,6 @@ class MailGeography:
 
 
 @dataclass(frozen=True, slots=True)
-class MailGeographyFilter:
-    origin_country_code: str | None = None
-    origin_city: str | None = None
-    destination_country_code: str | None = None
-    destination_city: str | None = None
-
-    @property
-    def has_filters(self) -> bool:
-        return any(
-            (
-                self.origin_country_code,
-                self.origin_city,
-                self.destination_country_code,
-                self.destination_city,
-            )
-        )
-
-
-@dataclass(frozen=True, slots=True)
 class MailJournalPage:
     items: list[MailItem]
     view: MailJournalFilter
@@ -157,15 +138,6 @@ class MailItem(ActiveRecord):
             raise ValueError(message)
         return value
 
-    @property
-    def geography(self) -> MailGeography:
-        return MailGeography(
-            origin_country_code=self.origin_country_code,
-            origin_city=self.origin_city,
-            destination_country_code=self.destination_country_code,
-            destination_city=self.destination_city,
-        )
-
     @staticmethod
     def normalize_note(note: str) -> str:
         normalized = note.strip()
@@ -214,28 +186,6 @@ class MailItem(ActiveRecord):
             origin_city=cls.normalize_city(origin_city),
             destination_country_code=cls.normalize_country_code(destination_country_code),
             destination_city=cls.normalize_city(destination_city),
-        )
-
-    @classmethod
-    def normalize_geography_filter(
-        cls,
-        *,
-        origin_country: str | None = None,
-        origin_city: str | None = None,
-        destination_country: str | None = None,
-        destination_city: str | None = None,
-    ) -> MailGeographyFilter:
-        geography = cls.normalize_geography(
-            origin_country_code=origin_country,
-            origin_city=origin_city,
-            destination_country_code=destination_country,
-            destination_city=destination_city,
-        )
-        return MailGeographyFilter(
-            origin_country_code=geography.origin_country_code,
-            origin_city=geography.origin_city,
-            destination_country_code=geography.destination_country_code,
-            destination_city=geography.destination_city,
         )
 
     async def set_note(self, session: AsyncSession, *, note: str | None) -> MailItem:
@@ -312,7 +262,6 @@ class MailItem(ActiveRecord):
         view: MailJournalFilter,
         correspondent_id: int | None = None,
         country_code: str | None = None,
-        geography: MailGeographyFilter | None = None,
         page: int = 1,
         page_size: int = 5,
     ) -> MailJournalPage:
@@ -330,15 +279,6 @@ class MailItem(ActiveRecord):
                     cls.destination_country_code == country_code,
                 )
             )
-        if geography is not None:
-            if geography.origin_country_code:
-                conditions.append(cls.origin_country_code == geography.origin_country_code)
-            if geography.destination_country_code:
-                conditions.append(cls.destination_country_code == geography.destination_country_code)
-            if geography.origin_city:
-                conditions.append(func.lower(cls.origin_city) == geography.origin_city.lower())
-            if geography.destination_city:
-                conditions.append(func.lower(cls.destination_city) == geography.destination_city.lower())
 
         total = int(await session.scalar(select(func.count(cls.id)).where(*conditions)) or 0)
         pages = max(1, (total + page_size - 1) // page_size)

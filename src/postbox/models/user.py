@@ -72,7 +72,6 @@ class User(ActiveRecord):
         first_name: str,
         last_name: str | None,
         language_code: str | None,
-        auto_approve: bool = False,
     ) -> User:
         user = await cls.find_by_telegram_id(session, telegram_id)
         if user is None:
@@ -83,15 +82,12 @@ class User(ActiveRecord):
                 first_name=first_name,
                 last_name=last_name,
                 language_code=language_code,
-                approved_at=datetime.now() if auto_approve else None,
             )
 
         user.username = username
         user.first_name = first_name
         user.last_name = last_name
         user.language_code = language_code
-        if auto_approve and user.approved_at is None:
-            user.approved_at = datetime.now()
         return await user.save(session)
 
     def is_approved(self) -> bool:

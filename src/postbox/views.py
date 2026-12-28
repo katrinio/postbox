@@ -166,7 +166,11 @@ def _render(
     context.setdefault("telegram_enabled", _settings(request).telegram_enabled)
     context.setdefault("request", request)
     context.setdefault("static_version", _settings(request).static_version)
-    return templates.TemplateResponse(request, name=name, context=context, status_code=status_code)
+    response = templates.TemplateResponse(request, name=name, context=context, status_code=status_code)
+    if context.get("flash"):
+        # The page showed the one-shot message, so consume it.
+        response.delete_cookie(FLASH_COOKIE, path="/")
+    return response
 
 
 async def current_user_id(request: Request) -> int:
@@ -177,6 +181,17 @@ async def current_user_id(request: Request) -> int:
     if not payload or payload.get("user_id") is None:
         raise NotAuthenticated
     return int(payload["user_id"])
+
+
+async def current_user(
+    user_id: Annotated[int, Depends(current_user_id)],
+    session: Annotated[AsyncSession, Depends(web_session)],
+) -> User:
+    """Load the authenticated user; a deleted account counts as logged out."""
+    user = await User.get(session, user_id)
+    if user is None:
+        raise NotAuthenticated
+    return user
 
 
 def _set_session_cookie(response: Response, token: str, settings: WebSettings) -> None:
@@ -190,10 +205,6 @@ def _set_session_cookie(response: Response, token: str, settings: WebSettings) -
         secure=settings.cookie_secure,
         path="/",
     )
-
-
-def _clear_session_cookie(response: Response) -> None:
-    response.delete_cookie(SESSION_COOKIE, path="/")
 
 
 def _csrf_token(request: Request) -> str:
@@ -293,20 +304,25 @@ def _validate_geography_form(
     return errors, values
 
 
+def _page_param(request: Request) -> int:
+    try:
+        return max(1, int(request.query_params.get("page", "1")))
+    except ValueError:
+        return 1
+
+
 # --- Flash messages (cookie-based, one-shot) ---
 
 
-def _set_flash(response: Response, message: str) -> None:
-    response.set_cookie(FLASH_COOKIE, quote(message), max_age=30, httponly=True, samesite="lax", path="/")
+def _set_flash(response: Response, message: str, settings: WebSettings) -> None:
+    response.set_cookie(
+        FLASH_COOKIE, quote(message), max_age=30, httponly=True, samesite="lax", secure=settings.cookie_secure, path="/"
+    )
 
 
-def _pop_flash(request: Request, response: Response) -> str | None:
-
+def _flash(request: Request) -> str | None:
     raw = request.cookies.get(FLASH_COOKIE)
-    if raw:
-        response.delete_cookie(FLASH_COOKIE, path="/")
-        return unquote(raw)
-    return None
+    return unquote(raw) if raw else None
 
 
 # --- Auth routes ---
@@ -326,8 +342,6 @@ async def login_page(request: Request) -> Response:
             "invite_ready": bool(request.cookies.get(INVITE_COOKIE)),
             "csrf_token": csrf,
             "error": LOGIN_ERRORS.get(code) if code else None,
-            "google_enabled": settings.google_enabled,
-            "telegram_enabled": settings.telegram_enabled,
         },
     )
     _set_csrf_cookie(response, csrf, settings)
@@ -641,7 +655,6 @@ async def _login_user(
         first_name=first_name,
         last_name=last_name,
         language_code=language_code,
-        auto_approve=False,
     )
     if not await _approve(session, user, settings):
         return RedirectResponse("/login?error=limit", status_code=303)
@@ -655,7 +668,7 @@ async def _login_user(
 async def logout(request: Request, csrf_token: Annotated[str, Form()]) -> Response:
     _verify_csrf(request, csrf_token)
     response = RedirectResponse("/login", status_code=303)
-    _clear_session_cookie(response)
+    response.delete_cookie(SESSION_COOKIE, path="/")
     return response
 
 
@@ -673,13 +686,10 @@ JOURNAL_PAGE_SIZE = 50
 @router.get("/")
 async def home(
     request: Request,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
 ) -> Response:
     settings = _settings(request)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
 
     filter_param = request.query_params.get("filter", "all")
     try:
@@ -687,13 +697,7 @@ async def home(
     except ValueError:
         view = MailJournalFilter.ALL
 
-    page_param = request.query_params.get("page", "1")
-    try:
-        page = max(1, int(page_param))
-    except ValueError, TypeError:
-        page = 1
-
-    correspondents = await Correspondent.for_owner(session, user_id)
+    correspondents = await Correspondent.for_owner(session, user.id)
     available_correspondent_ids = {correspondent.id for correspondent in correspondents}
 
     correspondent_id_param = request.query_params.get("correspondent_id")
@@ -706,22 +710,20 @@ async def home(
     if correspondent_id not in available_correspondent_ids:
         correspondent_id = None
 
-    countries = await MailItem.country_codes_for_owner(session, user_id)
+    countries = await MailItem.country_codes_for_owner(session, user.id)
     country = _parse_country_filter(request, countries)
 
     journal = await MailItem.journal_page(
         session,
-        user_id,
+        user.id,
         view=view,
         correspondent_id=correspondent_id,
         country_code=country,
-        page=page,
+        page=_page_param(request),
         page_size=JOURNAL_PAGE_SIZE,
     )
-    stats = await MailItem.journal_stats(session, user_id)
+    stats = await MailItem.journal_stats(session, user.id)
     csrf = _csrf_token(request)
-    raw_flash = request.cookies.get(FLASH_COOKIE)
-    flash = unquote(raw_flash) if raw_flash else None
     response = _render(
         request,
         "journal.html",
@@ -736,12 +738,9 @@ async def home(
             "countries": countries,
             "country": country,
             "csrf_token": csrf,
-            "flash": flash,
-            "today": date.today(),
+            "flash": _flash(request),
         },
     )
-    if raw_flash:
-        response.delete_cookie(FLASH_COOKIE, path="/")
     _set_csrf_cookie(response, csrf, settings)
     return response
 
@@ -752,14 +751,11 @@ async def home(
 @router.get("/mail/new")
 async def new_mail_form(
     request: Request,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
 ) -> Response:
     settings = _settings(request)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
-    correspondents = await Correspondent.for_owner(session, user_id)
+    correspondents = await Correspondent.for_owner(session, user.id)
     csrf = _csrf_token(request)
     response = _render(
         request,
@@ -781,7 +777,7 @@ async def new_mail_form(
 @router.post("/mail")
 async def create_mail(
     request: Request,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
     csrf_token: Annotated[str, Form()],
     direction: Annotated[str, Form()] = "",
@@ -795,9 +791,6 @@ async def create_mail(
 ) -> Response:
     _verify_csrf(request, csrf_token)
     settings = _settings(request)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
 
     errors: dict[str, str] = {}
     correspondent_name = correspondent.strip()
@@ -836,7 +829,7 @@ async def create_mail(
     errors.update(geography_errors)
 
     if errors:
-        correspondents = await Correspondent.for_owner(session, user_id)
+        correspondents = await Correspondent.for_owner(session, user.id)
         csrf = _csrf_token(request)
         response = _render(
             request,
@@ -866,7 +859,7 @@ async def create_mail(
         _set_csrf_cookie(response, csrf, settings)
         return response
 
-    corr = await Correspondent.find_or_create(session, owner_id=user_id, name=correspondent_name)
+    corr = await Correspondent.find_or_create(session, owner_id=user.id, name=correspondent_name)
 
     mail_direction = MailDirection(direction)
     sent_at = parsed_date if mail_direction is MailDirection.OUTGOING else None
@@ -874,7 +867,7 @@ async def create_mail(
 
     await MailItem.create(
         session,
-        owner_id=user_id,
+        owner_id=user.id,
         correspondent_id=corr.id,
         direction=mail_direction,
         sent_at=sent_at,
@@ -885,7 +878,7 @@ async def create_mail(
     await session.commit()
 
     redirect = RedirectResponse("/", status_code=303)
-    _set_flash(redirect, "Письмо добавлено.")
+    _set_flash(redirect, "Письмо добавлено.", _settings(request))
     return redirect
 
 
@@ -903,14 +896,11 @@ async def _load_item(session: AsyncSession, user_id: int, mail_id: int) -> MailI
 async def mail_detail(
     request: Request,
     mail_id: int,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
 ) -> Response:
     settings = _settings(request)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
-    item = await _load_item(session, user_id, mail_id)
+    item = await _load_item(session, user.id, mail_id)
     csrf = _csrf_token(request)
     response = _render(
         request,
@@ -919,7 +909,7 @@ async def mail_detail(
             "user": user,
             "item": item,
             "csrf_token": csrf,
-            "today": date.today(),
+            "flash": _flash(request),
         },
     )
     _set_csrf_cookie(response, csrf, settings)
@@ -930,16 +920,13 @@ async def mail_detail(
 async def edit_note_form(
     request: Request,
     mail_id: int,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
 ) -> Response:
     settings = _settings(request)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
-    item = await _load_item(session, user_id, mail_id)
+    item = await _load_item(session, user.id, mail_id)
     csrf = _csrf_token(request)
-    correspondents = await Correspondent.for_owner(session, user_id)
+    correspondents = await Correspondent.for_owner(session, user.id)
     response = _render(
         request,
         "mail_edit.html",
@@ -963,7 +950,7 @@ async def edit_note_form(
 async def update_note(
     request: Request,
     mail_id: int,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
     csrf_token: Annotated[str, Form()],
     correspondent: Annotated[str, Form()] = "",
@@ -975,10 +962,7 @@ async def update_note(
 ) -> Response:
     _verify_csrf(request, csrf_token)
     settings = _settings(request)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
-    item = await _load_item(session, user_id, mail_id)
+    item = await _load_item(session, user.id, mail_id)
 
     errors: dict[str, str] = {}
     correspondent_name = correspondent.strip()
@@ -1002,7 +986,7 @@ async def update_note(
     errors.update(geography_errors)
 
     if errors:
-        correspondents = await Correspondent.for_owner(session, user_id)
+        correspondents = await Correspondent.for_owner(session, user.id)
         csrf = _csrf_token(request)
         response = _render(
             request,
@@ -1029,7 +1013,7 @@ async def update_note(
         return response
 
     if item.correspondent is None or correspondent_name != item.correspondent.name:
-        corr = await Correspondent.find_or_create(session, owner_id=user_id, name=correspondent_name)
+        corr = await Correspondent.find_or_create(session, owner_id=user.id, name=correspondent_name)
         item.correspondent_id = corr.id
 
     await item.set_note(session, note=note_text)
@@ -1037,7 +1021,7 @@ async def update_note(
     await session.commit()
 
     redirect = RedirectResponse(f"/mail/{mail_id}", status_code=303)
-    _set_flash(redirect, "Изменения сохранены.")
+    _set_flash(redirect, "Изменения сохранены.", _settings(request))
     return redirect
 
 
@@ -1045,20 +1029,17 @@ async def update_note(
 async def delete_mail(
     request: Request,
     mail_id: int,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
     csrf_token: Annotated[str, Form()],
 ) -> Response:
     _verify_csrf(request, csrf_token)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
-    item = await _load_item(session, user_id, mail_id)
+    item = await _load_item(session, user.id, mail_id)
     await item.delete(session)
     await session.commit()
 
     redirect = RedirectResponse("/", status_code=303)
-    _set_flash(redirect, "Запись удалена.")
+    _set_flash(redirect, "Запись удалена.", _settings(request))
     return redirect
 
 
@@ -1068,18 +1049,13 @@ async def delete_mail(
 @router.get("/correspondents")
 async def correspondents_index(
     request: Request,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
 ) -> Response:
     settings = _settings(request)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
 
-    summaries = await Correspondent.summaries_for_owner(session, user_id)
+    summaries = await Correspondent.summaries_for_owner(session, user.id)
     csrf = _csrf_token(request)
-    raw_flash = request.cookies.get(FLASH_COOKIE)
-    flash = unquote(raw_flash) if raw_flash else None
     response = _render(
         request,
         "correspondents.html",
@@ -1087,11 +1063,9 @@ async def correspondents_index(
             "user": user,
             "summaries": summaries,
             "csrf_token": csrf,
-            "flash": flash,
+            "flash": _flash(request),
         },
     )
-    if raw_flash:
-        response.delete_cookie(FLASH_COOKIE, path="/")
     _set_csrf_cookie(response, csrf, settings)
     return response
 
@@ -1107,29 +1081,25 @@ async def _load_correspondent(session: AsyncSession, user_id: int, correspondent
 async def correspondent_detail(
     request: Request,
     correspondent_id: int,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
 ) -> Response:
     settings = _settings(request)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
 
-    correspondent = await _load_correspondent(session, user_id, correspondent_id)
+    correspondent = await _load_correspondent(session, user.id, correspondent_id)
 
-    outgoing_count, incoming_count = await MailItem.correspondent_stats(session, user_id, correspondent_id)
+    outgoing_count, incoming_count = await MailItem.correspondent_stats(session, user.id, correspondent_id)
 
     journal = await MailItem.journal_page(
         session,
-        user_id,
+        user.id,
         view=MailJournalFilter.ALL,
         correspondent_id=correspondent_id,
-        page_size=50,
+        page=_page_param(request),
+        page_size=JOURNAL_PAGE_SIZE,
     )
 
     csrf = _csrf_token(request)
-    raw_flash = request.cookies.get(FLASH_COOKIE)
-    flash = unquote(raw_flash) if raw_flash else None
     response = _render(
         request,
         "correspondent_detail.html",
@@ -1140,15 +1110,12 @@ async def correspondent_detail(
             "incoming_count": incoming_count,
             "journal": journal,
             "csrf_token": csrf,
-            "flash": flash,
+            "flash": _flash(request),
             "note_error": None,
             "note_value": correspondent.note or "",
             "edit_note": False,
-            "today": date.today(),
         },
     )
-    if raw_flash:
-        response.delete_cookie(FLASH_COOKIE, path="/")
     _set_csrf_cookie(response, csrf, settings)
     return response
 
@@ -1157,29 +1124,27 @@ async def correspondent_detail(
 async def correspondent_save_note(
     request: Request,
     correspondent_id: int,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
     csrf_token: Annotated[str, Form()] = "",
     note: Annotated[str, Form()] = "",
 ) -> Response:
     _verify_csrf(request, csrf_token)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
 
-    correspondent = await _load_correspondent(session, user_id, correspondent_id)
+    correspondent = await _load_correspondent(session, user.id, correspondent_id)
 
     try:
         note_text = Correspondent.normalize_note(note)
     except CorrespondentNoteError as error:
         settings = _settings(request)
-        outgoing_count, incoming_count = await MailItem.correspondent_stats(session, user_id, correspondent_id)
+        outgoing_count, incoming_count = await MailItem.correspondent_stats(session, user.id, correspondent_id)
         journal = await MailItem.journal_page(
             session,
-            user_id,
+            user.id,
             view=MailJournalFilter.ALL,
             correspondent_id=correspondent_id,
-            page_size=50,
+            page=_page_param(request),
+            page_size=JOURNAL_PAGE_SIZE,
         )
         csrf = _csrf_token(request)
         response = _render(
@@ -1196,7 +1161,6 @@ async def correspondent_save_note(
                 "note_error": str(error),
                 "note_value": note.strip(),
                 "edit_note": True,
-                "today": date.today(),
             },
             status_code=422,
         )
@@ -1208,7 +1172,7 @@ async def correspondent_save_note(
     await session.commit()
 
     redirect = RedirectResponse(f"/correspondent/{correspondent_id}", status_code=303)
-    _set_flash(redirect, "Заметка обновлена.")
+    _set_flash(redirect, "Заметка обновлена.", _settings(request))
     return redirect
 
 
@@ -1216,21 +1180,18 @@ async def correspondent_save_note(
 async def correspondent_delete(
     request: Request,
     correspondent_id: int,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
     csrf_token: Annotated[str, Form()] = "",
 ) -> Response:
     _verify_csrf(request, csrf_token)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
 
-    correspondent = await _load_correspondent(session, user_id, correspondent_id)
+    correspondent = await _load_correspondent(session, user.id, correspondent_id)
     await correspondent.delete(session)
     await session.commit()
 
     redirect = RedirectResponse("/correspondents", status_code=303)
-    _set_flash(redirect, "Contact deleted.")
+    _set_flash(redirect, "Контакт удалён.", _settings(request))
     return redirect
 
 
