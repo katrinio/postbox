@@ -20,6 +20,9 @@ invitations = Table(
 )
 
 
+LIFETIME = timedelta(days=1)
+
+
 def _digest(code: str) -> str:
     return hashlib.sha256(code.encode()).hexdigest()
 
@@ -28,7 +31,7 @@ async def issue(session: AsyncSession) -> str:
     now = datetime.now(UTC).replace(tzinfo=None)
     code = secrets.token_urlsafe(24)
     await session.execute(delete(invitations).where(invitations.c.expires_at <= now))
-    await session.execute(insert(invitations).values(digest=_digest(code), expires_at=now + timedelta(days=1)))
+    await session.execute(insert(invitations).values(digest=_digest(code), expires_at=now + LIFETIME))
     await session.commit()
     return code
 

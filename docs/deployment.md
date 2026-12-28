@@ -114,7 +114,28 @@ Send the code privately. It expires after 24 hours and is redeemed once. On /log
 choose **Создать журнал по приглашению**, enter the code, then sign in within 10 minutes.
 `closed` blocks new journals. `open` allows up to `POSTBOX_DAILY_REGISTRATION_LIMIT` new
 journals per UTC day. All modes enforce the total limit and allow existing approved users.
+A user over a limit is kept as pending and gets in once approved from cockpit.
+A disabled user is signed out on the next request and cannot sign in again.
 For local development with a new database, set `POSTBOX_REGISTRATION_MODE=open` explicitly.
+
+#### Cockpit admin API
+
+Cockpit, the private admin app, manages registration through `/admin-api/`. Set
+`POSTBOX_ADMIN_TOKEN` in Infisical `prod /postbox` to the value of `COCKPIT_TOKEN_POSTBOX`
+in `prod /cockpit`; without it the API answers 404. Cockpit calls `http://postbox:8000`
+over the external Docker network `hub` (create it once with `docker network create hub`)
+with `Authorization: Bearer <token>` and `Host: postbox.finpipe.net`.
+
+| Method | Effect |
+|---|---|
+| `GET /admin-api/settings` | `{registration}` |
+| `PUT /admin-api/settings` | set the mode; it then overrides `POSTBOX_REGISTRATION_MODE` |
+| `POST /admin-api/invitations` | `{url, expires_at}`: a link `/invite/<code>` that keeps the code for the next sign-in |
+| `GET /admin-api/users` | `[{id, name, username, created_at, approved_at, disabled_at}]` |
+| `POST /admin-api/users/{id}/approve`, `/disable`, `/enable` | manage access |
+
+nginx must keep the API off the internet: add `location /admin-api/ { return 404; }`
+to the server block.
 
 #### Optional Google sign-in
 
