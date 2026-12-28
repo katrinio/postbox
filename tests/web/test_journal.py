@@ -361,3 +361,12 @@ async def test_journal_shows_navigation(tmp_path) -> None:
 
 
 # --- Phase 3: routing / proxy ------------------------------------------------
+
+
+async def test_map_filters_stay_on_map(tmp_path) -> None:
+    async with app_client(build_settings(tmp_path)) as client:
+        await _login(client)
+        response = await client.get("/map")
+    assert response.status_code == 200
+    assert 'href="/map?filter=outgoing"' in response.text
+    assert 'action="/map"' in response.text

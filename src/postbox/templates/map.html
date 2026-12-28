@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Карта — Postbox{% endblock %}
+{% block content %}
+<section class="journal-screen">
+  {% include "_section_tabs.html" %}
+  {% include "_filters.html" %}
+  <div class="filter-row">
+    <button class="ghost-button" id="minus" aria-label="Отдалить">−</button>
+    <button class="ghost-button" id="plus" aria-label="Приблизить">+</button>
+    <button class="ghost-button" id="reset">Весь мир</button>
+  </div>
+  <svg id="world" viewBox="0 0 720 360" style="width:100%;touch-action:none;background:var(--color-surface);border-radius:16px">
+    <path fill="var(--color-border)"></path>
+  </svg>
+  <p><span style="color:#ad365a">━━━━</span> Полученные · <span style="color:#6495ed">━━━━</span> Отправленные</p>
+  {% if not journal.items %}<p>Писем нет</p>{% endif %}
+  <div id="routes">
+    {% for item in journal.items %}
+    <a class="back-link" style="display:block;padding:10px" href="/mail/{{ item.id }}"
+       data-from="{{ item.origin_country_code or '' }}" data-to="{{ item.destination_country_code or '' }}"
+       data-direction="{{ item.direction.value }}">
+      {{ '↙' if item.direction.value == 'incoming' else '↗' }}
+      {{ item.correspondent.name if item.correspondent else 'Контакт удалён' }} · {{ format_date(item.journal_date) }}
+      {{ format_route(item) }}
+    </a>
+    {% endfor %}
+  </div>
+  <script type="module" src="/static/map.js?v={{ static_version }}"></script>
+</section>
+{% endblock %}

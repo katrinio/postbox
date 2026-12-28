@@ -438,6 +438,7 @@ JOURNAL_FILTERS = [
 JOURNAL_PAGE_SIZE = 50
 
 
+@router.get("/map")
 @router.get("/")
 async def home(
     request: Request,
@@ -484,7 +485,7 @@ async def home(
         correspondent_id=correspondent_id,
         country_code=country,
         page=page,
-        page_size=JOURNAL_PAGE_SIZE,
+        page_size=2**63 - 1 if request.url.path == "/map" else JOURNAL_PAGE_SIZE,
     )
     stats = await MailItem.journal_stats(session, user_id)
     csrf = _csrf_token(request)
@@ -492,7 +493,7 @@ async def home(
     flash = unquote(raw_flash) if raw_flash else None
     response = _render(
         request,
-        "journal.html",
+        "map.html" if request.url.path == "/map" else "journal.html",
         {
             "user": user,
             "journal": journal,
