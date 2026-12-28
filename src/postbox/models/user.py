@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, String, select
+from sqlalchemy import BigInteger, String, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -15,11 +15,13 @@ if TYPE_CHECKING:
 
 
 class User(ActiveRecord):
-    """A Telegram user who owns one private Postbox journal."""
+    """A user who owns one private Postbox journal."""
 
     __tablename__ = "users"
 
-    telegram_id: Mapped[int] = mapped_column(BigInteger, unique=True, index=True, nullable=False)
+    telegram_id: Mapped[int | None] = mapped_column(BigInteger, unique=True, index=True)
+    telegram_sub: Mapped[str | None] = mapped_column(String(255), unique=True)
+    google_sub: Mapped[str | None] = mapped_column(String(255), unique=True)
     username: Mapped[str | None] = mapped_column(String(32))
     first_name: Mapped[str] = mapped_column(String(64), nullable=False)
     last_name: Mapped[str | None] = mapped_column(String(64))
@@ -57,8 +59,6 @@ class User(ActiveRecord):
 
     @classmethod
     async def count_approved(cls, session: AsyncSession) -> int:
-        from sqlalchemy import func
-
         statement = select(func.count(cls.id)).where(cls.approved_at.isnot(None))
         return int(await session.scalar(statement) or 0)
 
@@ -97,18 +97,21 @@ class User(ActiveRecord):
     def is_approved(self) -> bool:
         return self.approved_at is not None
 
-    async def approve_within_limit(self, session: AsyncSession, *, limit: int) -> bool:
-        """Approve this user if the registration limit still allows it.
-
-        Already-approved users stay approved. Otherwise the user is approved
-        only while the number of approved users is below ``limit``. Returns
-        whether the user is approved; ``False`` means the limit was reached and
-        the user must wait for manual approval.
-        """
+    async def approve_within_limit(self, session: AsyncSession, *, limit: int, daily_limit: int | None = None) -> bool:
         if self.is_approved():
             return True
+        # SQLite serializes writers when the new user is flushed. PostgreSQL needs
+        # a transaction lock before counting approvals across concurrent sessions.
+        if session.get_bind().dialect.name == "postgresql":
+            await session.execute(text("SELECT pg_advisory_xact_lock(81792025)"))
         if await self.count_approved(session) >= limit:
             return False
-        self.approved_at = datetime.now()
+        now = datetime.now(UTC).replace(tzinfo=None)
+        if daily_limit is not None:
+            today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+            count = await session.scalar(select(func.count(User.id)).where(User.approved_at >= today))
+            if count is not None and count >= daily_limit:
+                return False
+        self.approved_at = now
         await self.save(session)
         return True

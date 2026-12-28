@@ -2,7 +2,7 @@
 
 Postbox tracks paper letters and postcards from sending to delivery.
 
-It is a self-hosted, multi-user PWA for recording outgoing and incoming mail, delivery dates, and journey duration. Telegram Login provides authentication without a separate account system.
+It is a self-hosted, multi-user PWA for recording outgoing and incoming mail, delivery dates, and journey duration. Users can sign in with Telegram or Google.
 
 ---
 
@@ -24,7 +24,7 @@ It is a self-hosted, multi-user PWA for recording outgoing and incoming mail, de
 - Keep records for mail that never arrived
 - Isolate data between users
 - Install the mobile-first web app as a PWA
-- Sign in with Telegram
+- Sign in with Telegram or Google
 
 ## Run locally
 

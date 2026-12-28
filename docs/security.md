@@ -2,15 +2,13 @@
 
 ## Trust Model
 
-Postbox authenticates users through The Hub Bot. The login page links to the Hub
-Bot deep-link, and The Hub returns a signed handoff token to Postbox.
+Postbox authenticates users directly with Google or Telegram. The Hub Bot only
+provides navigation to the Postbox login page.
 
 ```
-Telegram account (verified by The Hub Bot)
-    ↓ (Hub Bot creates signed JWT)
-The Hub Bot issues JWT with telegram_id
-    ↓ (Postbox verifies Hub JWT signature)
-Postbox extracts and validates telegram_id
+Google or Telegram account (provider verified)
+    ↓ (authorization code + PKCE)
+Postbox exchanges code and validates provider identity
     ↓ (local session creation)
 Postbox application session (JWT in HttpOnly cookie)
     ↓ (authorization checks)
@@ -19,8 +17,8 @@ User data (ownership validation)
 
 ### Components
 
-1. **Hub JWT verification** — server validates HMAC signature of Hub token with shared secret
-2. **Telegram identity** — extracted from verified Hub JWT, not self-reported
+1. **Provider verification** — Google userinfo or Telegram-signed OIDC ID token
+2. **OAuth state and PKCE** — short-lived, browser-bound authorization flow
 3. **HTTPS only** — all authentication happens over encrypted connections
 4. **Application session** — stateless JWT stored in secure HttpOnly cookie
 5. **CSRF protection** — double-submit cookie for state-changing requests
@@ -28,45 +26,48 @@ User data (ownership validation)
 
 ---
 
-## 1. Hub Bot Authentication
+## 1. Provider Authentication
 
 ### How it works
 
-1. User opens `/login`
-2. User clicks the Hub Bot link from `HUB_BOT_URL`
-3. The Hub Bot verifies the Telegram account
-4. The Hub Bot creates a signed JWT with user's `telegram_id`
-5. The Hub Bot generates auth URL: `/auth/hub?token=<JWT>`
-6. Postbox receives JWT and verifies signature with `HUB_AUTH_SECRET`
-7. Postbox extracts `telegram_id` from verified token
-8. Postbox creates local JWT session
+1. User opens `/login` and chooses Google or Telegram.
+2. Postbox redirects to the provider with random state and PKCE challenge.
+3. The provider redirects back with a one-time authorization code.
+4. Postbox exchanges the code server-side and validates provider identity.
+5. Telegram ID tokens are checked against Telegram JWKS, issuer, audience,
+   expiry and the browser-bound nonce.
+6. Postbox creates its own session JWT in an HttpOnly cookie.
 
 ### Security properties
 
-- **Signature verification**: HS256 HMAC prevents tampering
-- **Shared secret**: `HUB_AUTH_SECRET` never exposed to client
-- **Short-lived**: Hub JWT expires after 5 minutes (reduces replay window)
-- **Telegram-verified identity**: Hub Bot already verified user via Telegram
+- **Telegram signature verification**: OIDC ID token is verified against Telegram JWKS
+- **PKCE and state**: Authorization code is bound to the initiating browser
+- **Account linking**: Google and Telegram identities can be linked while signed in
 - **No dev bypass in production**: `POSTBOX_DEV_LOGIN=false` enforced
 
 ### Configuration
 
-Required environment variables:
+Configure provider credentials and exact callback URLs:
 
 ```bash
-HUB_AUTH_SECRET=<shared-secret-with-hub-bot>  # Must match The Hub Bot
-HUB_BOT_URL=https://t.me/<hub-bot>?start=postbox
 POSTBOX_JWT_SECRET_KEY=<strong-random-secret> # For session JWT
-POSTBOX_BOT_TOKEN=<telegram-bot-token>
+POSTBOX_GOOGLE_CLIENT_ID=...
+POSTBOX_GOOGLE_CLIENT_SECRET=...
+POSTBOX_GOOGLE_REDIRECT_URI=https://postbox.example/auth/google/callback
+POSTBOX_TELEGRAM_CLIENT_ID=...
+POSTBOX_TELEGRAM_CLIENT_SECRET=...
+POSTBOX_TELEGRAM_REDIRECT_URI=https://postbox.example/auth/telegram/callback
+POSTBOX_TELEGRAM_CLIENT_ID=...
+POSTBOX_TELEGRAM_CLIENT_SECRET=...
+POSTBOX_TELEGRAM_REDIRECT_URI=https://postbox.example/auth/telegram/callback
 ```
 
-Local development may load these values from `.env`. Production injects
-`HUB_AUTH_SECRET`, `POSTBOX_JWT_SECRET_KEY`, and `POSTBOX_BOT_TOKEN` at runtime
-from Infisical environment `prod`, path `/postbox`.
+Local development may load these values from `.env`. Production injects the
+provider secrets and `POSTBOX_JWT_SECRET_KEY` at runtime from Infisical.
 
 ### Dev bypass (development only)
 
-When `POSTBOX_DEV_LOGIN=true`, a test form accepts `telegram_id + first_name` without Hub Bot.
+When `POSTBOX_DEV_LOGIN=true`, a test form accepts `telegram_id + first_name` without provider verification.
 
 **This must be `false` in production.**
 
@@ -211,7 +212,6 @@ Provide secrets via environment variables (Docker secrets, CI/CD provider, etc):
 
 ```bash
 export POSTBOX_JWT_SECRET_KEY="$(openssl rand -hex 32)"
-export HUB_AUTH_SECRET="<shared-secret-with-the-hub-bot>"
 export POSTBOX_PUBLIC_URL="https://postbox.example.com"
 ```
 
@@ -220,7 +220,7 @@ export POSTBOX_PUBLIC_URL="https://postbox.example.com"
 Never log:
 
 - JWT tokens (Postbox session JWT)
-- Hub auth secret
+- OAuth client secrets
 - CSRF tokens
 - Telegram auth payload (only log success/failure)
 - Passwords (if added)
@@ -288,9 +288,8 @@ No shared authentication database; each app is responsible for its authorization
 
 - [ ] `POSTBOX_DEV_LOGIN=false` in production config
 - [ ] `POSTBOX_JWT_SECRET_KEY` is strong random 64-char hex string in Infisical
-- [ ] `POSTBOX_BOT_TOKEN` is present in Infisical
-- [ ] `HUB_AUTH_SECRET` in Infisical matches The Hub Bot configuration
-- [ ] `HUB_BOT_URL` points to the Hub Bot Postbox entry point
+- [ ] Google and Telegram client secrets are present in Infisical
+- [ ] OAuth callback URLs match Google Console and BotFather configuration
 - [ ] HTTPS is enabled on reverse proxy
 - [ ] `Secure` flag in cookies is `true`
 - [ ] Logs don't contain JWT, tokens, or Telegram payloads

@@ -31,6 +31,18 @@
       {% set path = request.url.path %}
       <nav class="site-header__nav">
         <span class="site-header__user">{{ user.display_name }}</span>
+        {% if google_enabled and not user.google_sub %}
+        <form method="post" action="/auth/google/link">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <button class="ghost-button ghost-button--sm" type="submit">Привязать Google</button>
+        </form>
+        {% endif %}
+        {% if telegram_enabled and not user.telegram_sub %}
+        <form method="post" action="/auth/telegram/link">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <button class="ghost-button ghost-button--sm" type="submit">Привязать Telegram</button>
+        </form>
+        {% endif %}
         <form method="post" action="/logout" class="site-header__logout">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
           <button class="ghost-button ghost-button--sm" type="submit">Выйти</button>

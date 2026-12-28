@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from typing import TYPE_CHECKING
-from urllib.parse import urlencode
 
 import httpx
-import jwt
 import pytest
 
 from postbox.api import create_app
@@ -20,29 +17,24 @@ from postbox.models import Correspondent, MailDirection, MailItem
 if TYPE_CHECKING:
     from pathlib import Path
 
-HUB_AUTH_SECRET = "test-hub-secret-at-least-32-bytes-long"
 JWT_SECRET = "test-jwt-secret-key-at-least-32-bytes-long"
 
 
-def create_hub_auth_url(
-    telegram_id: int,
-    secret: str = HUB_AUTH_SECRET,
-    *,
-    profile_claims: dict | None = None,
-) -> str:
-    """Create a Hub Bot auth URL with a valid JWT token."""
-    now = datetime.now(UTC)
-    payload = {
-        "sub": str(telegram_id),
-        "aud": "postbox",
-        "iss": "the-hub-bot",
-        "iat": now,
-        "exp": now + timedelta(minutes=5),
-    }
-    if profile_claims:
-        payload.update(profile_claims)
-    token = jwt.encode(payload, secret, algorithm="HS256")
-    return f"/auth/hub?{urlencode({'token': token})}"
+async def telegram_login(client, telegram_id, headers=None):
+    from unittest.mock import patch
+    from urllib.parse import parse_qs, urlsplit
+
+    start = await client.get("/auth/telegram")
+    state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
+    cookies = start.headers["set-cookie"].split(";")[0]
+    if headers:
+        cookies += "; " + headers["Cookie"]
+    elif invite := client.cookies.get("postbox_invite"):
+        cookies += "; postbox_invite=" + invite
+    with patch("postbox.views.telegram_identity", return_value={"sub": str(telegram_id), "id": telegram_id}):
+        return await client.get(
+            "/auth/telegram/callback", params={"state": state, "code": "test"}, headers={"Cookie": cookies}
+        )
 
 
 def build_settings(tmp_path: Path, **overrides) -> WebSettings:
@@ -51,7 +43,11 @@ def build_settings(tmp_path: Path, **overrides) -> WebSettings:
         database_url=f"sqlite+aiosqlite:///{tmp_path / 'web.db'}",
         jwt_secret_key=JWT_SECRET,
         registration_limit=5,
-        hub_auth_secret=HUB_AUTH_SECRET,
+        registration_mode="open",
+        daily_registration_limit=5,
+        telegram_client_id="test",
+        telegram_client_secret="test",
+        telegram_redirect_uri="http://test/auth/telegram/callback",
         cookie_secure=False,
         dev_login=False,
         auto_create_tables=True,
@@ -71,9 +67,7 @@ async def app_client(settings: WebSettings):
 
 
 async def login(client: httpx.AsyncClient, *, telegram_id: int = 1, first_name: str | None = None) -> None:
-    """Log in via Hub Bot auth and store the session cookie on the client."""
-    auth_url = create_hub_auth_url(telegram_id)
-    login_response = await client.get(auth_url)
+    login_response = await telegram_login(client, telegram_id)
     client.cookies.update(login_response.cookies)
 
 

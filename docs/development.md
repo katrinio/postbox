@@ -19,9 +19,11 @@ cp .env.example .env
 Postbox loads `.env` from the current working directory. Existing process
 environment variables take priority over values from the file.
 
-Postbox login goes through The Hub Bot. Set `HUB_AUTH_SECRET` to the shared
-secret used by The Hub, and set `HUB_BOT_URL` to the ready-to-open Hub Bot link
-for Postbox, for example `https://t.me/<hub-bot>?start=postbox`.
+Google and Telegram login are configured independently. Google uses the
+`POSTBOX_GOOGLE_*` values. Telegram uses a Login Widget client created in
+BotFather and the `POSTBOX_TELEGRAM_*` values; allow the local callback URL in
+BotFather and set it to `http://127.0.0.1:8001/auth/telegram/callback` locally.
+The Hub Bot only links to the Postbox login page.
 
 Create the schema before the first run and after pulling new migrations:
 
