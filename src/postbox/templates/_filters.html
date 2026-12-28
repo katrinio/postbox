@@ -1,0 +1,35 @@
+  <div class="journal-filters">
+    <nav class="filter-row" aria-label="Фильтры направления">
+      {% for fid, flabel in filters %}
+      <a
+        class="filter-pill{% if current_filter == fid %} filter-pill--active{% endif %}"
+        href="{{ journal_url(path=request.url.path, filter_value=fid, correspondent_id=correspondent_id, country=country) }}"
+        {% if current_filter == fid %}aria-current="page"{% endif %}
+      >{% if fid == "all" %}<span>Все</span>{% elif fid == "outgoing" %}<span aria-label="Отправленные">↗</span>{% elif fid == "incoming" %}<span aria-label="Полученные">↙</span>{% endif %}{% if fid == "all" and stats.total %} <span class="filter-pill__count">{{ stats.total }}</span>{% elif fid == "outgoing" and stats.outgoing %} <span class="filter-pill__count">{{ stats.outgoing }}</span>{% elif fid == "incoming" and stats.incoming %} <span class="filter-pill__count">{{ stats.incoming }}</span>{% endif %}</a>
+      {% endfor %}
+    </nav>
+
+    <form method="get" action="{{ request.url.path }}" class="journal-select-filters">
+      <input type="hidden" name="filter" value="{{ current_filter }}" />
+      <label>
+        <span class="sr-only">Адресат</span>
+        <select name="correspondent_id" onchange="this.form.submit()">
+          <option value="">Адресат</option>
+          {% for c in correspondents %}
+          <option value="{{ c.id }}" {% if correspondent_id == c.id %}selected{% endif %}>{{ c.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label>
+        <span class="sr-only">Страна</span>
+        <select name="country" onchange="this.form.submit()">
+          <option value="">Страна</option>
+          {% for code in countries %}
+          <option value="{{ code }}" {% if country == code %}selected{% endif %}>{{ country_name(code) }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </form>
+  </div>
+

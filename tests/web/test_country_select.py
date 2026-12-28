@@ -32,10 +32,10 @@ async def test_normalize_country_code_rejects_invalid_codes() -> None:
     """normalize_country_code should reject codes not in pycountry."""
     from postbox.models import MailGeographyError
 
-    with pytest.raises(MailGeographyError, match="not a valid ISO 3166-1 alpha-2 code"):
+    with pytest.raises(MailGeographyError, match="Неизвестная страна"):
         MailItem.normalize_country_code("XX")
 
-    with pytest.raises(MailGeographyError, match="not a valid ISO 3166-1 alpha-2 code"):
+    with pytest.raises(MailGeographyError, match="Неизвестная страна"):
         MailItem.normalize_country_code("ZZ")
 
 
@@ -43,13 +43,13 @@ async def test_normalize_country_code_rejects_format_errors() -> None:
     """normalize_country_code should reject codes that aren't 2 ASCII letters."""
     from postbox.models import MailGeographyError
 
-    with pytest.raises(MailGeographyError, match="exactly 2 ASCII letters"):
+    with pytest.raises(MailGeographyError, match="Выберите страну из списка"):
         MailItem.normalize_country_code("D")  # 1 letter
 
-    with pytest.raises(MailGeographyError, match="exactly 2 ASCII letters"):
+    with pytest.raises(MailGeographyError, match="Выберите страну из списка"):
         MailItem.normalize_country_code("DEU")  # 3 letters
 
-    with pytest.raises(MailGeographyError, match="exactly 2 ASCII letters"):
+    with pytest.raises(MailGeographyError, match="Выберите страну из списка"):
         MailItem.normalize_country_code("D1")  # contains digit
 
 
@@ -105,7 +105,7 @@ async def test_mail_form_validation_with_invalid_country_code(tmp_path) -> None:
                 },
             )
             assert response.status_code == 422
-            assert "not a valid ISO 3166-1 alpha-2 code" in response.text
+            assert "Неизвестная страна: XX" in response.text
 
 
 async def test_mail_form_validation_with_valid_country_codes(tmp_path) -> None:

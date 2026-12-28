@@ -213,8 +213,8 @@ async def test_journal_renders_geography_compactly(tmp_path) -> None:
             response = await client.get("/")
 
     assert response.status_code == 200
-    assert "Berlin, DE -&gt; Paris, FR" in response.text
-    assert "CZ -&gt; Rome" in response.text
+    assert "Berlin, Германия → Paris, Франция" in response.text
+    assert "Чехия → Rome" in response.text
     assert "NoRoute" in response.text
     assert 'href="/mail/' in response.text
     assert "/correspondent/" not in response.text
@@ -361,3 +361,83 @@ async def test_journal_shows_navigation(tmp_path) -> None:
 
 
 # --- Phase 3: routing / proxy ------------------------------------------------
+
+
+async def test_map_filters_stay_on_map(tmp_path) -> None:
+    async with app_client(build_settings(tmp_path)) as client:
+        await _login(client)
+        response = await client.get("/map")
+    assert response.status_code == 200
+    assert 'href="/map?filter=outgoing"' in response.text
+    assert 'action="/map"' in response.text
+
+
+async def test_map_requires_auth(tmp_path) -> None:
+    async with app_client(build_settings(tmp_path)) as client:
+        response = await client.get("/map")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+
+
+async def test_map_lists_every_letter_without_pagination(tmp_path) -> None:
+    today = date.today()
+    settings = build_settings(tmp_path)
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test", follow_redirects=False) as client:
+            await _login(client, telegram_id=95)
+            items = [
+                {
+                    "correspondent": "Анна",
+                    "direction": "outgoing",
+                    "sent_at": today - timedelta(days=i),
+                    "origin_country_code": "RS",
+                    "destination_country_code": "BY",
+                }
+                for i in range(55)
+            ]
+            items.append({"correspondent": "Борис", "direction": "incoming", "received_at": today})
+            await _seed_mail(app, _current_user_id(client), items)
+            response = await client.get("/map?page=2")
+
+    assert response.status_code == 200
+    assert response.text.count('data-direction="outgoing"') == 55
+    assert response.text.count('data-direction="incoming"') == 1
+    assert 'data-from=""' in response.text
+    assert "pagination" not in response.text
+    assert 'href="/map" aria-current="page"' in response.text
+
+
+async def test_map_hints_when_no_letter_has_a_route(tmp_path) -> None:
+    today = date.today()
+    settings = build_settings(tmp_path)
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test", follow_redirects=False) as client:
+            await _login(client, telegram_id=96)
+            owner_id = _current_user_id(client)
+            await _seed_mail(
+                app,
+                owner_id,
+                [{"correspondent": "Анна", "direction": "outgoing", "sent_at": today}],
+            )
+            no_route = await client.get("/map")
+            await _seed_mail(
+                app,
+                owner_id,
+                [
+                    {
+                        "correspondent": "Анна",
+                        "direction": "outgoing",
+                        "sent_at": today,
+                        "origin_country_code": "RS",
+                    }
+                ],
+            )
+            # One known country is enough: the map shows it as a dot.
+            with_route = await client.get("/map")
+
+    assert "чтобы увидеть их на карте" in no_route.text
+    assert "чтобы увидеть их на карте" not in with_route.text

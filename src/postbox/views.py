@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gettext
 import hmac
 import logging
 import secrets
@@ -85,15 +86,26 @@ _DATE_MONTHS = [
 
 
 def _format_date(value: date) -> str:
-    return f"{value.day} {_DATE_MONTHS[value.month]}"
+    text = f"{value.day} {_DATE_MONTHS[value.month]}"
+    return text if value.year == date.today().year else f"{text} {value.year}"
+
+
+_COUNTRY_NAMES_RU = gettext.translation("iso3166-1", pycountry.LOCALES_DIR, languages=["ru"], fallback=True)
+
+
+def _country_name(code: str) -> str:
+    """Russian name of an ISO alpha-2 country; the code itself if unknown."""
+    country = pycountry.countries.get(alpha_2=code)
+    return _COUNTRY_NAMES_RU.gettext(country.name) if country else code
 
 
 @lru_cache(maxsize=1)
 def _get_countries_list() -> tuple[dict[str, str], ...]:
-    """Return a sorted list of ISO 3166-1 alpha-2 countries with names for UI."""
-    return tuple(
-        {"code": country.alpha_2, "name": country.name} for country in sorted(pycountry.countries, key=lambda c: c.name)
+    """Return ISO 3166-1 alpha-2 countries with Russian names (English kept for search), sorted by name."""
+    countries = (
+        {"code": c.alpha_2, "name": _COUNTRY_NAMES_RU.gettext(c.name), "en": c.name} for c in pycountry.countries
     )
+    return tuple(sorted(countries, key=lambda c: c["name"].casefold()))
 
 
 def _format_status(item: MailItem) -> str:
@@ -103,7 +115,7 @@ def _format_status(item: MailItem) -> str:
 
 
 def _format_location(city: str | None, country_code: str | None) -> str:
-    parts = [part for part in (city, country_code) if part]
+    parts = [part for part in (city, country_code and _country_name(country_code)) if part]
     return ", ".join(parts)
 
 
@@ -111,12 +123,13 @@ def _format_route(item: MailItem) -> str:
     origin = _format_location(item.origin_city, item.origin_country_code)
     destination = _format_location(item.destination_city, item.destination_country_code)
     if origin and destination:
-        return f"{origin} -> {destination}"
+        return f"{origin} → {destination}"
     return origin or destination
 
 
 def _journal_url(
     *,
+    path: str = "/",
     filter_value: str = "all",
     correspondent_id: int | None = None,
     page: int | None = None,
@@ -129,7 +142,7 @@ def _journal_url(
         params["country"] = country
     if page is not None:
         params["page"] = page
-    return f"/?{urlencode(params)}"
+    return f"{path}?{urlencode(params)}"
 
 
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -137,6 +150,7 @@ templates.env.globals["format_date"] = _format_date
 templates.env.globals["format_status"] = _format_status
 templates.env.globals["format_route"] = _format_route
 templates.env.globals["journal_url"] = _journal_url
+templates.env.globals["country_name"] = _country_name
 router = APIRouter()
 
 
@@ -309,6 +323,24 @@ def _page_param(request: Request) -> int:
         return max(1, int(request.query_params.get("page", "1")))
     except ValueError:
         return 1
+
+
+def _validate_direction_and_date(direction: str, mail_date: str) -> tuple[dict[str, str], date | None]:
+    errors: dict[str, str] = {}
+    if direction not in ("outgoing", "incoming"):
+        errors["direction"] = "Выберите направление."
+    parsed_date: date | None = None
+    if not mail_date.strip():
+        errors["date"] = "Укажите дату."
+    else:
+        try:
+            parsed_date = date.fromisoformat(mail_date.strip())
+        except ValueError:
+            errors["date"] = "Неверный формат даты."
+        else:
+            if parsed_date > date.today():
+                errors["date"] = "Дата не может быть в будущем."
+    return errors, parsed_date
 
 
 # --- Flash messages (cookie-based, one-shot) ---
@@ -683,6 +715,7 @@ JOURNAL_FILTERS = [
 JOURNAL_PAGE_SIZE = 50
 
 
+@router.get("/map")
 @router.get("/")
 async def home(
     request: Request,
@@ -720,13 +753,13 @@ async def home(
         correspondent_id=correspondent_id,
         country_code=country,
         page=_page_param(request),
-        page_size=JOURNAL_PAGE_SIZE,
+        page_size=None if request.url.path == "/map" else JOURNAL_PAGE_SIZE,
     )
     stats = await MailItem.journal_stats(session, user.id)
     csrf = _csrf_token(request)
     response = _render(
         request,
-        "journal.html",
+        "map.html" if request.url.path == "/map" else "journal.html",
         {
             "user": user,
             "journal": journal,
@@ -756,6 +789,7 @@ async def new_mail_form(
 ) -> Response:
     settings = _settings(request)
     correspondents = await Correspondent.for_owner(session, user.id)
+    mine, theirs = await MailItem.recent_places(session, user.id)
     csrf = _csrf_token(request)
     response = _render(
         request,
@@ -768,6 +802,8 @@ async def new_mail_form(
             "errors": {},
             "values": _empty_mail_form_values(),
             "today": str(date.today()),
+            # Only a fresh form is prefilled; a re-render after errors keeps what was typed.
+            "prefill": {"mine": mine, "theirs": theirs},
         },
     )
     _set_csrf_cookie(response, csrf, settings)
@@ -799,20 +835,8 @@ async def create_mail(
     if len(correspondent_name) > 160:
         errors["correspondent"] = "Имя слишком длинное (максимум 160 символов)."
 
-    if direction not in ("outgoing", "incoming"):
-        errors["direction"] = "Выберите направление."
-
-    parsed_date: date | None = None
-    if not mail_date.strip():
-        errors["date"] = "Укажите дату."
-    else:
-        try:
-            parsed_date = date.fromisoformat(mail_date.strip())
-        except ValueError:
-            errors["date"] = "Неверный формат даты."
-        else:
-            if parsed_date > date.today():
-                errors["date"] = "Дата не может быть в будущем."
+    date_errors, parsed_date = _validate_direction_and_date(direction, mail_date)
+    errors.update(date_errors)
 
     note_text = note.strip() or None
     if note_text:
@@ -936,10 +960,13 @@ async def edit_note_form(
             "csrf_token": csrf,
             "errors": {},
             "correspondent_value": item.correspondent.name if item.correspondent else "",
+            "direction_value": item.direction.value,
+            "date_value": str(item.journal_date),
             "note_value": item.note or "",
             "geography_values": _geography_values_from_item(item),
             "correspondents": correspondents,
             "countries_list": list(_get_countries_list()),
+            "today": str(date.today()),
         },
     )
     _set_csrf_cookie(response, csrf, settings)
@@ -959,10 +986,15 @@ async def update_note(
     origin_country: Annotated[str, Form()] = "",
     destination_city: Annotated[str, Form()] = "",
     destination_country: Annotated[str, Form()] = "",
+    # Absent fields keep the stored values, so a partial post never wipes them.
+    direction: Annotated[str | None, Form()] = None,
+    mail_date: Annotated[str | None, Form()] = None,
 ) -> Response:
     _verify_csrf(request, csrf_token)
     settings = _settings(request)
     item = await _load_item(session, user.id, mail_id)
+    direction = item.direction.value if direction is None else direction
+    mail_date = str(item.journal_date) if mail_date is None else mail_date
 
     errors: dict[str, str] = {}
     correspondent_name = correspondent.strip()
@@ -970,6 +1002,19 @@ async def update_note(
         errors["correspondent"] = "Укажите имя адресата."
     elif len(correspondent_name) > 160:
         errors["correspondent"] = "Имя слишком длинное (максимум 160 символов)."
+    date_errors, parsed_date = _validate_direction_and_date(direction, mail_date)
+    errors.update(date_errors)
+    if parsed_date is not None and not errors.get("direction"):
+        new_direction = MailDirection(direction)
+        if new_direction is item.direction:
+            # Keep the other recorded date, but never break "received on or after sent".
+            sent_at = parsed_date if new_direction is MailDirection.OUTGOING else item.sent_at
+            received_at = parsed_date if new_direction is MailDirection.INCOMING else item.received_at
+        else:
+            sent_at = parsed_date if new_direction is MailDirection.OUTGOING else None
+            received_at = parsed_date if new_direction is MailDirection.INCOMING else None
+        if sent_at and received_at and received_at < sent_at:
+            errors["date"] = "Дата получения не может быть раньше даты отправки."
 
     note_text = note.strip() or None
     if note_text:
@@ -997,6 +1042,8 @@ async def update_note(
                 "csrf_token": csrf,
                 "errors": errors,
                 "correspondent_value": correspondent_name,
+                "direction_value": direction,
+                "date_value": mail_date.strip(),
                 "note_value": note.strip(),
                 "geography_values": _geography_form_values(
                     origin_city=origin_city,
@@ -1006,6 +1053,7 @@ async def update_note(
                 ),
                 "correspondents": correspondents,
                 "countries_list": list(_get_countries_list()),
+                "today": str(date.today()),
             },
             status_code=422,
         )
@@ -1016,6 +1064,9 @@ async def update_note(
         corr = await Correspondent.find_or_create(session, owner_id=user.id, name=correspondent_name)
         item.correspondent_id = corr.id
 
+    item.direction = new_direction
+    item.sent_at = sent_at
+    item.received_at = received_at
     await item.set_note(session, note=note_text)
     await item.set_geography(session, **geography_values)
     await session.commit()
