@@ -69,6 +69,14 @@ async def telegram_identity(settings: WebSettings, code: str, verifier: str, non
         if not isinstance(claims.get("sub"), str) or not claims["sub"].strip():
             raise TelegramIdentityError("Invalid Telegram identity")
         telegram_id = claims.get("id")
-        if isinstance(telegram_id, bool) or not isinstance(telegram_id, int) or telegram_id < 1:
+        if (
+            isinstance(telegram_id, str)
+            and len(telegram_id) <= 19
+            and telegram_id.isascii()
+            and telegram_id.isdecimal()
+        ):
+            telegram_id = int(telegram_id)
+        if type(telegram_id) is not int or not 0 < telegram_id < 2**63:
             raise TelegramIdentityError(f"Invalid Telegram user ID type: {type(telegram_id).__name__}")
+        claims["id"] = telegram_id
         return claims
