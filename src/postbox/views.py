@@ -789,6 +789,7 @@ async def new_mail_form(
 ) -> Response:
     settings = _settings(request)
     correspondents = await Correspondent.for_owner(session, user.id)
+    mine, theirs = await MailItem.recent_places(session, user.id)
     csrf = _csrf_token(request)
     response = _render(
         request,
@@ -801,6 +802,8 @@ async def new_mail_form(
             "errors": {},
             "values": _empty_mail_form_values(),
             "today": str(date.today()),
+            # Only a fresh form is prefilled; a re-render after errors keeps what was typed.
+            "prefill": {"mine": mine, "theirs": theirs},
         },
     )
     _set_csrf_cookie(response, csrf, settings)

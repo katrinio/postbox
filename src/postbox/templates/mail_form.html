@@ -62,6 +62,7 @@
 
     <fieldset class="form-fieldset">
       <legend class="form-legend">Откуда <span class="field-optional">(необязательно)</span></legend>
+      <p class="prefill-note" data-prefill-note="origin" hidden>Как в прошлый раз · <button type="button" class="quiet-button" data-prefill-clear="origin">очистить</button></p>
       <div class="location-grid">
         <div class="form-field">
           <label for="origin_city">Город</label>
@@ -96,6 +97,7 @@
 
     <fieldset class="form-fieldset">
       <legend class="form-legend">Куда <span class="field-optional">(необязательно)</span></legend>
+      <p class="prefill-note" data-prefill-note="destination" hidden>Как в прошлый раз · <button type="button" class="quiet-button" data-prefill-clear="destination">очистить</button></p>
       <div class="location-grid">
         <div class="form-field">
           <label for="destination_city">Город</label>
@@ -221,5 +223,74 @@ document.querySelectorAll('.country-input').forEach(input => {
     }
   }
 });
+</script>
+
+<script>
+// Prefill route places from earlier letters. Never overwrites what the person typed or cleared.
+(() => {
+  const prefill = {{ (prefill if prefill is defined else none) | tojson }};
+  if (!prefill) return;
+  const form = document.querySelector('.postbox-form');
+  const correspondent = document.getElementById('correspondent');
+  const fields = side => ({
+    city: document.getElementById(`${side}_city`),
+    code: document.getElementById(`${side}_country`),
+    display: document.getElementById(`${side}_country_display`),
+  });
+  const countryName = code => (countriesData.find(c => c.code === code) || {}).name || '';
+  const read = side => {
+    const f = fields(side);
+    return {city: f.city.value, country: f.code.value, display: f.display.value};
+  };
+  const blank = side => Object.values(read(side)).every(v => !v.trim());
+  // 'auto' = filled by prefill, 'manual' = typed or cleared by the person, 'empty' = untouched.
+  const state = {origin: blank('origin') ? 'empty' : 'manual', destination: blank('destination') ? 'empty' : 'manual'};
+
+  function write(side, place, newState) {
+    const f = fields(side);
+    f.city.value = place ? place.city : '';
+    f.code.value = place ? place.country : '';
+    f.display.value = place ? (place.display ?? countryName(place.country)) : '';
+    state[side] = newState === 'auto' && !place ? 'empty' : newState;
+    document.querySelector(`[data-prefill-note="${side}"]`).hidden = state[side] !== 'auto';
+  }
+  const direction = () => (form.querySelector('input[name="direction"]:checked') || {}).value || 'outgoing';
+  const mySide = () => (direction() === 'outgoing' ? 'origin' : 'destination');
+  const otherSide = () => (mySide() === 'origin' ? 'destination' : 'origin');
+  function theirPlace() {
+    const name = correspondent.value.trim().toLowerCase();
+    const key = name && Object.keys(prefill.theirs).find(k => k.toLowerCase() === name);
+    return key ? prefill.theirs[key] : null;
+  }
+  function fill() {
+    if (prefill.mine && state[mySide()] !== 'manual') write(mySide(), prefill.mine, 'auto');
+    if (state[otherSide()] !== 'manual') write(otherSide(), theirPlace(), 'auto');
+  }
+
+  for (const side of ['origin', 'destination']) {
+    const f = fields(side);
+    const touched = () => {
+      state[side] = 'manual';
+      document.querySelector(`[data-prefill-note="${side}"]`).hidden = true;
+    };
+    f.city.addEventListener('input', touched);
+    f.display.addEventListener('input', touched);
+    document.querySelector(`[data-dropdown="${side}_country"]`).addEventListener('click', touched);
+    document.querySelector(`[data-prefill-clear="${side}"]`).addEventListener('click', () => {
+      write(side, null, 'manual');
+      f.city.focus();
+    });
+  }
+  // My place follows me: switching direction swaps the two sides, then fills what is still open.
+  form.querySelectorAll('input[name="direction"]').forEach(radio => radio.addEventListener('change', () => {
+    const origin = read('origin'), destination = read('destination');
+    const originState = state.origin, destinationState = state.destination;
+    write('origin', blank('destination') ? null : destination, destinationState);
+    write('destination', Object.values(origin).every(v => !v.trim()) ? null : origin, originState);
+    fill();
+  }));
+  correspondent.addEventListener('input', fill);
+  fill();
+})();
 </script>
 {% endblock %}

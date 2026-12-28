@@ -306,6 +306,44 @@ class MailItem(ActiveRecord):
         )
 
     @classmethod
+    async def recent_places(
+        cls, session: AsyncSession, owner_id: int
+    ) -> tuple[dict[str, str] | None, dict[str, dict[str, str]]]:
+        """Last known places for prefilling a new letter.
+
+        Returns the owner's own side of the newest letter that has one (origin when sent,
+        destination when received) and, per correspondent name, their side of the newest
+        letter with them. A place is {"city": ..., "country": ...}, empty strings when unknown.
+        """
+        from postbox.models.correspondent import Correspondent
+
+        journal_date = case((cls.direction == MailDirection.OUTGOING, cls.sent_at), else_=cls.received_at)
+        rows = await session.execute(
+            select(
+                cls.direction,
+                cls.origin_city,
+                cls.origin_country_code,
+                cls.destination_city,
+                cls.destination_country_code,
+                Correspondent.name,
+            )
+            .outerjoin(Correspondent, Correspondent.id == cls.correspondent_id)
+            .where(cls.owner_id == owner_id)
+            .order_by(journal_date.desc(), cls.id.desc())
+        )
+        mine: dict[str, str] | None = None
+        theirs: dict[str, dict[str, str]] = {}
+        for direction, origin_city, origin_country, destination_city, destination_country, name in rows:
+            outgoing = direction is MailDirection.OUTGOING
+            own = (origin_city, origin_country) if outgoing else (destination_city, destination_country)
+            other = (destination_city, destination_country) if outgoing else (origin_city, origin_country)
+            if mine is None and any(own):
+                mine = {"city": own[0] or "", "country": own[1] or ""}
+            if name is not None and any(other):
+                theirs.setdefault(name, {"city": other[0] or "", "country": other[1] or ""})
+        return mine, theirs
+
+    @classmethod
     async def country_codes_for_owner(cls, session: AsyncSession, owner_id: int) -> list[str]:
         origin = select(cls.origin_country_code.label("country_code")).where(
             cls.owner_id == owner_id,
