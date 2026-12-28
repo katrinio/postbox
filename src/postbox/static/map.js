@@ -7,11 +7,12 @@ const groups = new Map()
 const missing = []
 for (const link of list.querySelectorAll('a')) {
   const {from, to, direction} = link.dataset
-  if (!points[from] || !points[to]) {
+  // A letter with one country on the map still shows, as a dot there.
+  if (!points[from] && !points[to]) {
     missing.push(link)
     continue
   }
-  const key = [from, to, direction].join(':')
+  const key = [points[from] ? from : '', points[to] ? to : '', direction].join(':')
   if (!groups.has(key)) groups.set(key, [])
   groups.get(key).push(link)
 }
@@ -20,22 +21,30 @@ const bounds = []
 for (const [key, links] of groups) {
   const [from, to, direction] = key.split(':')
   const incoming = direction === 'incoming'
-  const [x,y] = points[from]
-  const [u,v] = points[to]
-  bounds.push([x,y],[u,v])
   const path = document.createElementNS(svg.namespaceURI, 'path')
-  const side = (from < to) === incoming ? 1 : -1
-  const d = from === to
-    ? `M${x} ${y-6} a6 6 0 0 ${+incoming} 0 12`
-    : `M${x} ${y} Q${(x+u)/2-side*(v-y)*.22} ${(y+v)/2+side*(u-x)*.22} ${u} ${v}`
-  path.setAttribute('d', d)
-  path.setAttribute('class', `mail-map__route mail-map__route--${direction}`)
+  const dot = !from || !to
+  if (dot) {
+    const [x,y] = points[from || to]
+    bounds.push([x,y])
+    // A zero-length round-capped stroke keeps the dot the same size at any zoom.
+    path.setAttribute('d', `M${x} ${y} h0`)
+  } else {
+    const [x,y] = points[from]
+    const [u,v] = points[to]
+    bounds.push([x,y],[u,v])
+    const side = (from < to) === incoming ? 1 : -1
+    path.setAttribute('d', from === to
+      ? `M${x} ${y-6} a6 6 0 0 ${+incoming} 0 12`
+      : `M${x} ${y} Q${(x+u)/2-side*(v-y)*.22} ${(y+v)/2+side*(u-x)*.22} ${u} ${v}`)
+  }
+  path.setAttribute('class', `mail-map__route mail-map__route--${direction}${dot ? ' mail-map__route--dot' : ''}`)
   svg.append(path)
   const detail = document.createElement('details')
   const title = document.createElement('summary')
   const {fromName, toName} = links[0].dataset
   title.className = `mail-map__group mail-map__group--${direction}`
-  title.textContent = `${incoming ? '↙' : '↗'} ${from === to ? fromName : fromName+' → '+toName} · ${links.length}`
+  const place = name => name || '?'
+  title.textContent = `${incoming ? '↙' : '↗'} ${from && from === to ? fromName : place(fromName)+' → '+place(toName)} · ${links.length}`
   detail.append(title,...links)
   list.append(detail)
   path.onclick = () => {

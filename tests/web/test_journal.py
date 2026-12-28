@@ -421,7 +421,7 @@ async def test_map_hints_when_no_letter_has_a_route(tmp_path) -> None:
             await _seed_mail(
                 app,
                 owner_id,
-                [{"correspondent": "Анна", "direction": "outgoing", "sent_at": today, "origin_country_code": "RS"}],
+                [{"correspondent": "Анна", "direction": "outgoing", "sent_at": today}],
             )
             no_route = await client.get("/map")
             await _seed_mail(
@@ -433,11 +433,11 @@ async def test_map_hints_when_no_letter_has_a_route(tmp_path) -> None:
                         "direction": "outgoing",
                         "sent_at": today,
                         "origin_country_code": "RS",
-                        "destination_country_code": "BY",
                     }
                 ],
             )
+            # One known country is enough: the map shows it as a dot.
             with_route = await client.get("/map")
 
-    assert "чтобы увидеть маршруты" in no_route.text
-    assert "чтобы увидеть маршруты" not in with_route.text
+    assert "чтобы увидеть их на карте" in no_route.text
+    assert "чтобы увидеть их на карте" not in with_route.text

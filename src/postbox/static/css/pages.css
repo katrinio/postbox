@@ -1284,6 +1284,11 @@
   cursor: pointer;
 }
 
+.mail-map__route--dot {
+  stroke-width: 8;
+  stroke-linecap: round;
+}
+
 .mail-map__route--incoming,
 .mail-map__swatch--incoming {
   --route-color: var(--color-raspberry);
