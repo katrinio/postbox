@@ -54,14 +54,8 @@ class Correspondent(ActiveRecord):
     )
 
     @classmethod
-    async def for_owner(
-        cls,
-        session: AsyncSession,
-        owner_id: int,
-        *,
-        limit: int = 20,
-    ) -> list[Correspondent]:
-        statement = select(cls).where(cls.owner_id == owner_id).order_by(cls.name).limit(limit)
+    async def for_owner(cls, session: AsyncSession, owner_id: int) -> list[Correspondent]:
+        statement = select(cls).where(cls.owner_id == owner_id).order_by(cls.name)
         return list(await session.scalars(statement))
 
     @staticmethod

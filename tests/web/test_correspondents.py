@@ -500,7 +500,7 @@ async def test_delete_correspondent_keeps_mail_and_allows_reassign(tmp_path) -> 
 
     assert response.status_code == 303
     assert response.headers["location"] == "/correspondents"
-    assert "Contact deleted." in journal.text
+    assert "Контакт удалён." in journal.text
     assert removed_contacts == []
     assert unassigned_mail is not None
     assert unassigned_mail.correspondent_id is None
@@ -631,3 +631,52 @@ async def test_get_delete_correspondent_does_not_delete(tmp_path) -> None:
 
 
 # --- Cache-Control Headers ---------------------------------------------------
+
+
+async def test_correspondent_detail_pagination_opens_requested_page(tmp_path) -> None:
+    today = date.today()
+    settings = build_settings(tmp_path)
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test", follow_redirects=False) as client:
+            await _login(client, telegram_id=90)
+            user_id = _current_user_id(client)
+            items = [
+                {
+                    "correspondent": "Анна",
+                    "direction": "outgoing",
+                    "sent_at": today - timedelta(days=i),
+                    "note": f"n{i}",
+                }
+                for i in range(51)
+            ]
+            await _seed_mail(app, user_id, items)
+            async with app.state.database.session_factory() as session:
+                corr = await session.scalar(select(Correspondent).where(Correspondent.owner_id == user_id))
+            first = await client.get(f"/correspondent/{corr.id}")
+            second = await client.get(f"/correspondent/{corr.id}?page=2")
+
+    assert "1 / 2" in first.text
+    assert "2 / 2" in second.text
+
+
+async def test_journal_lists_all_correspondents_beyond_twenty(tmp_path) -> None:
+    today = date.today()
+    settings = build_settings(tmp_path)
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test", follow_redirects=False) as client:
+            await _login(client, telegram_id=91)
+            user_id = _current_user_id(client)
+            names = [f"Person {i:02d}" for i in range(25)]
+            await _seed_mail(
+                app, user_id, [{"correspondent": n, "direction": "outgoing", "sent_at": today} for n in names]
+            )
+            async with app.state.database.session_factory() as session:
+                last = await session.scalar(select(Correspondent).where(Correspondent.name == "Person 24"))
+            journal = await client.get(f"/?correspondent_id={last.id}")
+
+    assert "Person 24" in journal.text
+    assert f'value="{last.id}" selected' in journal.text
