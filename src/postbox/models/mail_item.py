@@ -142,9 +142,9 @@ class MailItem(ActiveRecord):
     def normalize_note(note: str) -> str:
         normalized = note.strip()
         if not normalized:
-            raise MailNoteError("mail note cannot be empty")
+            raise MailNoteError("Заметка не может быть пустой.")
         if len(normalized) > MAX_NOTE_LENGTH:
-            raise MailNoteError("mail note is too long")
+            raise MailNoteError(f"Заметка слишком длинная (максимум {MAX_NOTE_LENGTH} символов).")
         return normalized
 
     @staticmethod
@@ -155,10 +155,10 @@ class MailItem(ActiveRecord):
         if not normalized:
             return None
         if len(normalized) != 2 or not normalized.isascii() or not normalized.isalpha():
-            raise MailGeographyError("country code must be exactly 2 ASCII letters")
+            raise MailGeographyError("Выберите страну из списка.")
         code_upper = normalized.upper()
         if pycountry.countries.get(alpha_2=code_upper) is None:
-            raise MailGeographyError(f"country code '{code_upper}' is not a valid ISO 3166-1 alpha-2 code")
+            raise MailGeographyError(f"Неизвестная страна: {code_upper}. Выберите страну из списка.")
         return code_upper
 
     @staticmethod
@@ -169,7 +169,7 @@ class MailItem(ActiveRecord):
         if not normalized:
             return None
         if len(normalized) > MAX_CITY_LENGTH:
-            raise MailGeographyError(f"city is too long (maximum {MAX_CITY_LENGTH} characters)")
+            raise MailGeographyError(f"Название города слишком длинное (максимум {MAX_CITY_LENGTH} символов).")
         return normalized
 
     @classmethod
@@ -304,6 +304,44 @@ class MailItem(ActiveRecord):
             pages=pages,
             total=total,
         )
+
+    @classmethod
+    async def recent_places(
+        cls, session: AsyncSession, owner_id: int
+    ) -> tuple[dict[str, str] | None, dict[str, dict[str, str]]]:
+        """Last known places for prefilling a new letter.
+
+        Returns the owner's own side of the newest letter that has one (origin when sent,
+        destination when received) and, per correspondent name, their side of the newest
+        letter with them. A place is {"city": ..., "country": ...}, empty strings when unknown.
+        """
+        from postbox.models.correspondent import Correspondent
+
+        journal_date = case((cls.direction == MailDirection.OUTGOING, cls.sent_at), else_=cls.received_at)
+        rows = await session.execute(
+            select(
+                cls.direction,
+                cls.origin_city,
+                cls.origin_country_code,
+                cls.destination_city,
+                cls.destination_country_code,
+                Correspondent.name,
+            )
+            .outerjoin(Correspondent, Correspondent.id == cls.correspondent_id)
+            .where(cls.owner_id == owner_id)
+            .order_by(journal_date.desc(), cls.id.desc())
+        )
+        mine: dict[str, str] | None = None
+        theirs: dict[str, dict[str, str]] = {}
+        for direction, origin_city, origin_country, destination_city, destination_country, name in rows:
+            outgoing = direction is MailDirection.OUTGOING
+            own = (origin_city, origin_country) if outgoing else (destination_city, destination_country)
+            other = (destination_city, destination_country) if outgoing else (origin_city, origin_country)
+            if mine is None and any(own):
+                mine = {"city": own[0] or "", "country": own[1] or ""}
+            if name is not None and any(other):
+                theirs.setdefault(name, {"city": other[0] or "", "country": other[1] or ""})
+        return mine, theirs
 
     @classmethod
     async def country_codes_for_owner(cls, session: AsyncSession, owner_id: int) -> list[str]:

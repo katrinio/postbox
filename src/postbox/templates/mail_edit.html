@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Редактировать — {% if item.correspondent %}{{ item.correspondent.name }}{% else %}Deleted contact{% endif %} — Postbox{% endblock %}
+{% block title %}Редактировать — {% if item.correspondent %}{{ item.correspondent.name }}{% else %}Контакт удалён{% endif %} — Postbox{% endblock %}
 
 {% block content %}
 <section class="form-screen">
@@ -8,10 +8,24 @@
   <a class="back-link" href="/mail/{{ item.id }}">&larr; Назад</a>
 
   <h1>Редактировать письмо</h1>
-  <p class="form-context">{% if item.direction.value == "incoming" %}Входящее{% else %}Исходящее{% endif %} · {{ format_date(item.sent_at or item.received_at) }}</p>
 
   <form method="post" action="/mail/{{ item.id }}/note" class="postbox-form" novalidate>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+
+    <fieldset class="form-fieldset">
+      <legend class="form-legend">Направление</legend>
+      <div class="radio-group">
+        <label class="radio-label">
+          <input type="radio" name="direction" value="outgoing" {% if direction_value == "outgoing" %}checked{% endif %} />
+          <span>Отправлено</span>
+        </label>
+        <label class="radio-label">
+          <input type="radio" name="direction" value="incoming" {% if direction_value == "incoming" %}checked{% endif %} />
+          <span>Получено</span>
+        </label>
+      </div>
+      {% if errors.direction %}<p class="field-error">{{ errors.direction }}</p>{% endif %}
+    </fieldset>
 
     <div class="form-field">
       <label for="correspondent">Кому / от кого</label>
@@ -33,15 +47,17 @@
     </div>
 
     <div class="form-field">
-      <label for="note">Заметка <span class="field-optional">(необязательно)</span></label>
-      <textarea
-        id="note"
-        name="note"
-        rows="5"
-        placeholder="Что внутри, на каком бланке, для чего..."
-        {% if errors.note %}aria-invalid="true" aria-describedby="err-note"{% endif %}
-      >{{ note_value }}</textarea>
-      {% if errors.note %}<p class="field-error" id="err-note">{{ errors.note }}</p>{% endif %}
+      <label for="mail_date">Дата</label>
+      <input
+        type="date"
+        id="mail_date"
+        name="mail_date"
+        value="{{ date_value }}"
+        max="{{ today }}"
+        required
+        {% if errors.date %}aria-invalid="true" aria-describedby="err-date"{% endif %}
+      />
+      {% if errors.date %}<p class="field-error" id="err-date">{{ errors.date }}</p>{% endif %}
     </div>
 
     <fieldset class="form-fieldset">
@@ -54,7 +70,7 @@
             id="origin_city"
             name="origin_city"
             value="{{ geography_values.origin_city }}"
-            placeholder="Berlin"
+            placeholder="Берлин"
             autocomplete="off"
             {% if errors.origin_city %}aria-invalid="true" aria-describedby="err-origin-city"{% endif %}
           />
@@ -66,7 +82,7 @@
             type="text"
             id="origin_country_display"
             class="country-input"
-            placeholder="Germany"
+            placeholder="Германия"
             autocomplete="off"
             data-field="origin_country"
             {% if errors.origin_country %}aria-invalid="true" aria-describedby="err-origin-country"{% endif %}
@@ -88,7 +104,7 @@
             id="destination_city"
             name="destination_city"
             value="{{ geography_values.destination_city }}"
-            placeholder="Paris"
+            placeholder="Париж"
             autocomplete="off"
             {% if errors.destination_city %}aria-invalid="true" aria-describedby="err-destination-city"{% endif %}
           />
@@ -100,7 +116,7 @@
             type="text"
             id="destination_country_display"
             class="country-input"
-            placeholder="France"
+            placeholder="Франция"
             autocomplete="off"
             data-field="destination_country"
             {% if errors.destination_country %}aria-invalid="true" aria-describedby="err-destination-country"{% endif %}
@@ -111,6 +127,18 @@
         </div>
       </div>
     </fieldset>
+
+    <div class="form-field">
+      <label for="note">Заметка <span class="field-optional">(необязательно)</span></label>
+      <textarea
+        id="note"
+        name="note"
+        rows="5"
+        placeholder="Что внутри, на каком бланке, для чего..."
+        {% if errors.note %}aria-invalid="true" aria-describedby="err-note"{% endif %}
+      >{{ note_value }}</textarea>
+      {% if errors.note %}<p class="field-error" id="err-note">{{ errors.note }}</p>{% endif %}
+    </div>
 
     <div class="form-actions">
       <button class="primary-button" type="submit">Сохранить</button>
@@ -130,6 +158,7 @@ document.querySelectorAll('.country-input').forEach(input => {
   function renderDropdown(query) {
     const filtered = countriesData.filter(c =>
       c.name.toLowerCase().includes(query.toLowerCase()) ||
+      c.en.toLowerCase().includes(query.toLowerCase()) ||
       c.code.toLowerCase().includes(query.toLowerCase())
     );
 

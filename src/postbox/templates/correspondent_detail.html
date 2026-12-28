@@ -60,20 +60,20 @@
   </section>
 
   <div class="correspondent-actions">
-    <button class="ghost-button" type="button" data-delete-contact-open>Delete contact</button>
+    <button class="quiet-button" type="button" data-delete-contact-open>Удалить контакт</button>
   </div>
 
   <dialog class="confirm-dialog" aria-labelledby="delete-contact-title" aria-describedby="delete-contact-description" data-delete-contact-dialog>
     <form method="post" action="/correspondent/{{ correspondent.id }}/delete">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-      <h2 id="delete-contact-title">Delete contact?</h2>
+      <h2 id="delete-contact-title">Удалить контакт?</h2>
       <div id="delete-contact-description" class="confirm-dialog__description">
-        <p>This contact will be removed from your address book.</p>
-        <p>Existing letters will remain in your journal.</p>
+        <p>Контакт исчезнет из адресной книги.</p>
+        <p>Письма останутся в журнале.</p>
       </div>
       <div class="confirm-dialog__actions">
-        <button class="ghost-button" type="button" data-delete-contact-cancel>Cancel</button>
-        <button class="ghost-button" type="submit">Delete contact</button>
+        <button class="ghost-button" type="button" data-delete-contact-cancel>Отмена</button>
+        <button class="ghost-button" type="submit">Удалить контакт</button>
       </div>
     </form>
   </dialog>

@@ -116,7 +116,7 @@ async def test_create_outgoing_mail_with_full_geography(tmp_path) -> None:
             journal = await client.get("/")
 
     assert response.status_code == 303
-    assert "Berlin, DE -&gt; Paris, FR" in journal.text
+    assert "Berlin, Германия → Paris, Франция" in journal.text
 
 
 async def test_create_incoming_mail_with_full_geography(tmp_path) -> None:
@@ -145,7 +145,7 @@ async def test_create_incoming_mail_with_full_geography(tmp_path) -> None:
             journal = await client.get("/")
 
     assert response.status_code == 303
-    assert "Rome, IT -&gt; Prague, CZ" in journal.text
+    assert "Rome, Италия → Prague, Чехия" in journal.text
 
 
 async def test_create_mail_with_partial_and_no_geography(tmp_path) -> None:
@@ -182,7 +182,7 @@ async def test_create_mail_with_partial_and_no_geography(tmp_path) -> None:
 
     assert partial.status_code == 303
     assert none.status_code == 303
-    assert "DE -&gt; Paris" in journal.text
+    assert "Германия → Paris" in journal.text
     assert "NoGeo" in journal.text
 
 
@@ -206,7 +206,7 @@ async def test_create_mail_rejects_invalid_country_and_preserves_geography(tmp_p
         )
 
     assert response.status_code == 422
-    assert "country code must be exactly 2 ASCII letters" in response.text
+    assert "Выберите страну из списка." in response.text
     assert 'value="Berlin"' in response.text
     assert 'value="deu"' in response.text
 
@@ -703,7 +703,7 @@ async def test_edit_mail_geography(tmp_path) -> None:
             detail = await client.get(f"/mail/{mail_id}")
 
     assert response.status_code == 303
-    assert "Berlin, DE -&gt; Paris, FR" in detail.text
+    assert "Berlin, Германия → Paris, Франция" in detail.text
 
 
 async def test_note_edit_form_requires_auth(tmp_path) -> None:

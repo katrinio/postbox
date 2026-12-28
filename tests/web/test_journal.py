@@ -213,8 +213,8 @@ async def test_journal_renders_geography_compactly(tmp_path) -> None:
             response = await client.get("/")
 
     assert response.status_code == 200
-    assert "Berlin, DE -&gt; Paris, FR" in response.text
-    assert "CZ -&gt; Rome" in response.text
+    assert "Berlin, Германия → Paris, Франция" in response.text
+    assert "Чехия → Rome" in response.text
     assert "NoRoute" in response.text
     assert 'href="/mail/' in response.text
     assert "/correspondent/" not in response.text
@@ -407,3 +407,37 @@ async def test_map_lists_every_letter_without_pagination(tmp_path) -> None:
     assert 'data-from=""' in response.text
     assert "pagination" not in response.text
     assert 'href="/map" aria-current="page"' in response.text
+
+
+async def test_map_hints_when_no_letter_has_a_route(tmp_path) -> None:
+    today = date.today()
+    settings = build_settings(tmp_path)
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test", follow_redirects=False) as client:
+            await _login(client, telegram_id=96)
+            owner_id = _current_user_id(client)
+            await _seed_mail(
+                app,
+                owner_id,
+                [{"correspondent": "Анна", "direction": "outgoing", "sent_at": today}],
+            )
+            no_route = await client.get("/map")
+            await _seed_mail(
+                app,
+                owner_id,
+                [
+                    {
+                        "correspondent": "Анна",
+                        "direction": "outgoing",
+                        "sent_at": today,
+                        "origin_country_code": "RS",
+                    }
+                ],
+            )
+            # One known country is enough: the map shows it as a dot.
+            with_route = await client.get("/map")
+
+    assert "чтобы увидеть их на карте" in no_route.text
+    assert "чтобы увидеть их на карте" not in with_route.text
