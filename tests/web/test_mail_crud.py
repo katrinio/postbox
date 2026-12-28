@@ -577,7 +577,10 @@ async def test_add_note(tmp_path) -> None:
             assert response.status_code == 303
 
             detail = await client.get(f"/mail/{mail_id}")
+            journal_after = await client.get("/")
     assert "Привет из Москвы" in detail.text
+    assert "Изменения сохранены." in detail.text
+    assert "Изменения сохранены." not in journal_after.text
 
 
 async def test_clear_note(tmp_path) -> None:

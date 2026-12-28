@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import logging
 import secrets
@@ -12,17 +13,22 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote, unquote, urlencode
 
+import httpx
+import jwt
 import pycountry
 from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Request, status
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import RedirectResponse, Response
 
-from postbox.auth import create_jwt_token, decode_jwt_token, verify_hub_token
-from postbox.auth.hub import HubAuthError
-from postbox.auth.sync import sync_user_from_hub_claims
+from postbox.auth import create_jwt_token, decode_jwt_token
+from postbox.auth.google import authorization_url, google_identity
+from postbox.auth.invitations import redeem
+from postbox.auth.telegram import TelegramIdentityError, telegram_identity
+from postbox.auth.telegram import authorization_url as telegram_authorization_url
 from postbox.config import WebSettings
 from postbox.models import (
     Correspondent,
@@ -47,11 +53,18 @@ FLASH_COOKIE = "postbox_flash"
 SESSION_MAX_AGE = 365 * 24 * 60 * 60
 
 LOGIN_ERRORS = {
+    "google": "Не удалось войти через Google. Попробуйте ещё раз.",
+    "google_busy": "Слишком много запросов на вход. Попробуйте через минуту.",
+    "google_conflict": "Этот аккаунт Google уже связан с другим журналом.",
     "signature": "Не удалось проверить вход через Telegram. Попробуйте ещё раз.",
+    "closed": "Регистрация закрыта. Если у вас уже есть журнал, войдите как обычно.",
+    "invite": "Для нового журнала нужен действующий код приглашения.",
     "limit": "Регистрация временно закрыта. Достигнут лимит пользователей.",
     "unconfigured": "Вход через Telegram ещё не настроен на этом сервере.",
     "csrf": "Сессия устарела. Обновите страницу и попробуйте снова.",
-    "hub_auth": "Ссылка для входа недействительна или устарела. Вернись в The Hub и открой Postbox снова.",
+    "telegram": "Не удалось войти через Telegram. Попробуйте ещё раз.",
+    "telegram_busy": "Слишком много запросов на вход. Попробуйте через минуту.",
+    "telegram_conflict": "Этот Telegram-аккаунт уже связан с другим журналом.",
 }
 
 _DATE_MONTHS = [
@@ -149,9 +162,15 @@ def _render(
     """Render a Jinja2 template with automatic static_version in context."""
     if context is None:
         context = {}
+    context.setdefault("google_enabled", _settings(request).google_enabled)
+    context.setdefault("telegram_enabled", _settings(request).telegram_enabled)
     context.setdefault("request", request)
     context.setdefault("static_version", _settings(request).static_version)
-    return templates.TemplateResponse(request, name=name, context=context, status_code=status_code)
+    response = templates.TemplateResponse(request, name=name, context=context, status_code=status_code)
+    if context.get("flash"):
+        # The page showed the one-shot message, so consume it.
+        response.delete_cookie(FLASH_COOKIE, path="/")
+    return response
 
 
 async def current_user_id(request: Request) -> int:
@@ -164,7 +183,19 @@ async def current_user_id(request: Request) -> int:
     return int(payload["user_id"])
 
 
+async def current_user(
+    user_id: Annotated[int, Depends(current_user_id)],
+    session: Annotated[AsyncSession, Depends(web_session)],
+) -> User:
+    """Load the authenticated user; a deleted account counts as logged out."""
+    user = await User.get(session, user_id)
+    if user is None:
+        raise NotAuthenticated
+    return user
+
+
 def _set_session_cookie(response: Response, token: str, settings: WebSettings) -> None:
+    response.delete_cookie(INVITE_COOKIE)
     response.set_cookie(
         SESSION_COOKIE,
         token,
@@ -174,10 +205,6 @@ def _set_session_cookie(response: Response, token: str, settings: WebSettings) -
         secure=settings.cookie_secure,
         path="/",
     )
-
-
-def _clear_session_cookie(response: Response) -> None:
-    response.delete_cookie(SESSION_COOKIE, path="/")
 
 
 def _csrf_token(request: Request) -> str:
@@ -277,20 +304,25 @@ def _validate_geography_form(
     return errors, values
 
 
+def _page_param(request: Request) -> int:
+    try:
+        return max(1, int(request.query_params.get("page", "1")))
+    except ValueError:
+        return 1
+
+
 # --- Flash messages (cookie-based, one-shot) ---
 
 
-def _set_flash(response: Response, message: str) -> None:
-    response.set_cookie(FLASH_COOKIE, quote(message), max_age=30, httponly=True, samesite="lax", path="/")
+def _set_flash(response: Response, message: str, settings: WebSettings) -> None:
+    response.set_cookie(
+        FLASH_COOKIE, quote(message), max_age=30, httponly=True, samesite="lax", secure=settings.cookie_secure, path="/"
+    )
 
 
-def _pop_flash(request: Request, response: Response) -> str | None:
-
+def _flash(request: Request) -> str | None:
     raw = request.cookies.get(FLASH_COOKIE)
-    if raw:
-        response.delete_cookie(FLASH_COOKIE, path="/")
-        return unquote(raw)
-    return None
+    return unquote(raw) if raw else None
 
 
 # --- Auth routes ---
@@ -299,8 +331,6 @@ def _pop_flash(request: Request, response: Response) -> str | None:
 @router.get("/login")
 async def login_page(request: Request) -> Response:
     settings = _settings(request)
-    if not settings.hub_bot_url:
-        logger.warning("Hub Bot login link is disabled; missing config: %s", WebSettings.HUB_BOT_URL_VARIABLE)
     csrf = _csrf_token(request)
     code = request.query_params.get("error")
     response = _render(
@@ -308,61 +338,274 @@ async def login_page(request: Request) -> Response:
         "login.html",
         {
             "dev_login": settings.dev_login,
+            "invite_enabled": settings.registration_mode == "invite",
+            "invite_ready": bool(request.cookies.get(INVITE_COOKIE)),
             "csrf_token": csrf,
             "error": LOGIN_ERRORS.get(code) if code else None,
-            "hub_bot_url": settings.hub_bot_url,
         },
     )
     _set_csrf_cookie(response, csrf, settings)
     return response
 
 
-@router.get("/auth/hub")
-async def hub_auth_callback(
+INVITE_COOKIE = "postbox_invite"
+
+
+@router.post("/login/invite")
+async def submit_invite(request: Request, csrf_token: Annotated[str, Form()], code: Annotated[str, Form()]) -> Response:
+    _verify_csrf(request, csrf_token)
+    settings = _settings(request)
+    if settings.registration_mode != "invite":
+        raise HTTPException(404)
+    code = code.strip()
+    if len(code) != 32 or not code.isascii() or not code.replace("-", "").replace("_", "").isalnum():
+        return RedirectResponse("/login?error=invite", status_code=303)
+    response = RedirectResponse("/login", status_code=303)
+    response.set_cookie(INVITE_COOKIE, code, max_age=600, httponly=True, secure=settings.cookie_secure, samesite="lax")
+    return response
+
+
+async def _registration_error(request: Request, session: AsyncSession, user: User | None) -> str | None:
+    if user and user.is_approved():
+        return None
+    mode = _settings(request).registration_mode
+    if mode == "closed":
+        return "closed"
+    if mode == "invite" and not await redeem(session, request.cookies.get(INVITE_COOKIE, "")):
+        return "invite"
+    return None
+
+
+async def _approve(session: AsyncSession, user: User, settings: WebSettings) -> bool:
+    daily = settings.daily_registration_limit if settings.registration_mode == "open" else None
+    if not await user.approve_within_limit(session, limit=settings.registration_limit, daily_limit=daily):
+        await session.rollback()
+        return False
+    await session.commit()
+    return True
+
+
+GOOGLE_COOKIE = "postbox_google"
+TELEGRAM_COOKIE = "postbox_telegram"
+# Bound outbound calls per worker without queuing requests behind slow exchanges.
+_google_slots = asyncio.Semaphore(4)
+_telegram_slots = asyncio.Semaphore(4)
+
+
+def _google_start(request: Request, owner_id: int = 0) -> Response:
+    settings = _settings(request)
+    if not settings.google_enabled:
+        raise HTTPException(404)
+    state = secrets.token_urlsafe(32)
+    verifier = secrets.token_urlsafe(48)
+    response = RedirectResponse(authorization_url(settings, state, verifier), status_code=303)
+    response.set_cookie(
+        GOOGLE_COOKIE,
+        f"{state}.{verifier}.{owner_id}",
+        max_age=600,
+        path="/auth/google/callback",
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+    )
+    return response
+
+
+@router.get("/auth/google")
+async def google_login(request: Request) -> Response:
+    return _google_start(request)
+
+
+@router.post("/auth/google/link")
+async def google_link(request: Request, csrf_token: Annotated[str, Form()]) -> Response:
+    _verify_csrf(request, csrf_token)
+    return _google_start(request, await current_user_id(request))
+
+
+@router.get("/auth/google/callback")
+async def google_callback(
     request: Request,
     session: Annotated[AsyncSession, Depends(web_session)],
-    token: str = "",
+    state: str = "",
+    code: str = "",
 ) -> Response:
-    """The Hub Bot authentication handoff (GET, signed JWT in query).
-
-    The Hub Bot issues a short-lived JWT that authorizes the user's Telegram identity.
-    This endpoint verifies the JWT and creates a Postbox session.
-    """
     settings = _settings(request)
-    if not settings.hub_auth_secret:
-        logger.warning("Hub auth attempted but HUB_AUTH_SECRET is not configured")
-        return RedirectResponse("/login?error=hub_auth", status_code=303)
-
-    if not token or not token.strip():
-        logger.debug("Hub auth: token is missing or empty")
-        return RedirectResponse("/login?error=hub_auth", status_code=303)
-
-    try:
-        identity = verify_hub_token(token, settings.hub_auth_secret)
-    except HubAuthError as e:
-        logger.warning("Hub auth verification failed: %s", type(e).__name__)
-        return RedirectResponse("/login?error=hub_auth", status_code=303)
-
-    try:
-        user = await sync_user_from_hub_claims(session, identity)
-
-        # Apply registration limit policy (same as Telegram auth)
-        if not await user.approve_within_limit(session, limit=settings.registration_limit):
-            logger.info("Hub auth: registration limit reached for telegram_id=%d", identity.telegram_user_id)
-            await session.commit()  # Persist the user for manual approval later
-            return RedirectResponse("/login?error=limit", status_code=303)
-
-        await session.commit()
-    except (SQLAlchemyError, RuntimeError) as e:
-        await session.rollback()
-        logger.warning("Hub auth user sync failed for telegram_id=%d: %s", identity.telegram_user_id, type(e).__name__)
-        return RedirectResponse("/login?error=hub_auth", status_code=303)
-
-    token_jwt = create_jwt_token(user.id, user.telegram_id, settings.jwt_secret_key)
-    response = RedirectResponse("/", status_code=303)
-    # Set Referrer-Policy to prevent token leakage in Referer header
+    if not settings.google_enabled:
+        raise HTTPException(404)
+    response = RedirectResponse("/login?error=google", status_code=303)
     response.headers["Referrer-Policy"] = "no-referrer"
-    _set_session_cookie(response, token_jwt, settings)
+    response.delete_cookie(GOOGLE_COOKIE, path="/auth/google/callback")
+    parts = request.cookies.get(GOOGLE_COOKIE, "").split(".")
+    if len(parts) != 3 or not code or not state or not hmac.compare_digest(parts[0].encode(), state.encode()):
+        return response
+    _, verifier, owner = parts
+    if owner != "0" and owner != str(await current_user_id(request)):
+        return response
+    if _google_slots.locked():
+        response.headers["Location"] = "/login?error=google_busy"
+        return response
+    try:
+        async with _google_slots:
+            sub, name = await google_identity(settings, code, verifier)
+        user = await session.scalar(select(User).where(User.google_sub == sub))
+        if owner != "0":
+            if user and str(user.id) != owner:
+                response.headers["Location"] = "/login?error=google_conflict"
+                return response
+            user = await User.get(session, int(owner))
+            if not user or not user.is_approved() or user.google_sub not in (None, sub):
+                return response
+            # A second tab must not replace a Google account linked during the OAuth round trip.
+            linked = await session.execute(
+                update(User)
+                .where(User.id == user.id, User.google_sub.is_(None) | (User.google_sub == sub))
+                .values(google_sub=sub)
+                .returning(User.id)
+            )
+            if linked.scalar_one_or_none() is None:
+                return response
+        else:
+            error = await _registration_error(request, session, user)
+            if error:
+                response.headers["Location"] = f"/login?error={error}"
+                response.delete_cookie(INVITE_COOKIE)
+                return response
+            if user is None:
+                user = await User.create(session, google_sub=sub, first_name=name)
+        if not await _approve(session, user, settings):
+            response.headers["Location"] = "/login?error=limit"
+            return response
+    except httpx.HTTPError, ValueError, KeyError, TypeError, SQLAlchemyError:
+        await session.rollback()
+        logger.warning("Google authentication failed")
+        return response
+    response.headers["Location"] = "/"
+    _set_session_cookie(response, create_jwt_token(user.id, user.telegram_id, settings.jwt_secret_key), settings)
+    return response
+
+
+def _telegram_start(request: Request, owner_id: int = 0) -> Response:
+    settings = _settings(request)
+    if not settings.telegram_enabled:
+        raise HTTPException(404)
+    state, nonce, verifier = (secrets.token_urlsafe(32), secrets.token_urlsafe(32), secrets.token_urlsafe(48))
+    response = RedirectResponse(telegram_authorization_url(settings, state, nonce, verifier), status_code=303)
+    response.set_cookie(
+        TELEGRAM_COOKIE,
+        f"{state}.{nonce}.{verifier}.{owner_id}",
+        max_age=600,
+        path="/auth/telegram/callback",
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+    )
+    return response
+
+
+@router.get("/auth/telegram")
+async def telegram_login(request: Request) -> Response:
+    return _telegram_start(request)
+
+
+@router.post("/auth/telegram/link")
+async def telegram_link(request: Request, csrf_token: Annotated[str, Form()]) -> Response:
+    _verify_csrf(request, csrf_token)
+    return _telegram_start(request, await current_user_id(request))
+
+
+@router.get("/auth/telegram/callback")
+async def telegram_callback(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(web_session)],
+    state: str = "",
+    code: str = "",
+) -> Response:
+    settings = _settings(request)
+    if not settings.telegram_enabled:
+        raise HTTPException(404)
+    response = RedirectResponse("/login?error=telegram", status_code=303)
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.delete_cookie(TELEGRAM_COOKIE, path="/auth/telegram/callback")
+    parts = request.cookies.get(TELEGRAM_COOKIE, "").split(".")
+    if len(parts) != 4 or not code or not state or not hmac.compare_digest(parts[0].encode(), state.encode()):
+        return response
+    _, nonce, verifier, owner = parts
+    if owner != "0" and owner != str(await current_user_id(request)):
+        return response
+    if _telegram_slots.locked():
+        response.headers["Location"] = "/login?error=telegram_busy"
+        return response
+    try:
+        async with _telegram_slots:
+            claims = await telegram_identity(settings, code, verifier, nonce)
+        sub = claims["sub"]
+        telegram_id = claims["id"]
+        user = await session.scalar(select(User).where(User.telegram_sub == sub))
+        by_telegram_id = await User.find_by_telegram_id(session, telegram_id)
+        if user and by_telegram_id and user.id != by_telegram_id.id:
+            response.headers["Location"] = "/login?error=telegram_conflict"
+            return response
+        user = user or by_telegram_id
+        name = claims.get("given_name") or claims.get("name") or "Telegram User"
+        username = claims.get("preferred_username")
+        last_name = claims.get("family_name")
+        name = name.strip()[:64] if isinstance(name, str) else "Telegram User"
+        username = username.strip()[:32] if isinstance(username, str) and username.strip() else None
+        last_name = last_name.strip()[:64] if isinstance(last_name, str) and last_name.strip() else None
+        if owner != "0":
+            if user and str(user.id) != owner:
+                response.headers["Location"] = "/login?error=telegram_conflict"
+                return response
+            user = await User.get(session, int(owner))
+            if not user or not user.is_approved() or user.telegram_sub not in (None, sub):
+                return response
+            linked = await session.execute(
+                update(User)
+                .where(
+                    User.id == user.id,
+                    User.telegram_sub.is_(None) | (User.telegram_sub == sub),
+                    User.telegram_id.is_(None) | (User.telegram_id == telegram_id),
+                )
+                .values(telegram_sub=sub, telegram_id=telegram_id)
+                .returning(User.id)
+            )
+            if linked.scalar_one_or_none() is None:
+                response.headers["Location"] = "/login?error=telegram_conflict"
+                return response
+            user.first_name = name
+            user.last_name = last_name
+            user.username = username
+        else:
+            error = await _registration_error(request, session, user)
+            if error:
+                response.headers["Location"] = f"/login?error={error}"
+                response.delete_cookie(INVITE_COOKIE)
+                return response
+            if user is None:
+                user = await User.create(
+                    session,
+                    telegram_id=telegram_id,
+                    telegram_sub=sub,
+                    first_name=name,
+                    last_name=last_name,
+                    username=username,
+                )
+            else:
+                user.telegram_sub = sub
+                user.first_name = name
+                user.last_name = last_name
+                user.username = username
+                await user.save(session)
+        if not await _approve(session, user, settings):
+            response.headers["Location"] = "/login?error=limit"
+            return response
+    except (httpx.HTTPError, jwt.PyJWTError, ValueError, KeyError, TypeError, SQLAlchemyError) as exc:
+        await session.rollback()
+        reason = str(exc) if isinstance(exc, TelegramIdentityError) else type(exc).__name__
+        logger.warning("Telegram authentication failed: %s", reason)
+        return response
+    response.headers["Location"] = "/"
+    _set_session_cookie(response, create_jwt_token(user.id, user.telegram_id, settings.jwt_secret_key), settings)
     return response
 
 
@@ -380,6 +623,10 @@ async def dev_login(
     if not settings.dev_login:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     _verify_csrf(request, csrf_token)
+    existing = await User.find_by_telegram_id(session, telegram_id)
+    error = await _registration_error(request, session, existing)
+    if error:
+        return RedirectResponse(f"/login?error={error}", status_code=303)
     return await _login_user(
         session,
         settings,
@@ -408,11 +655,9 @@ async def _login_user(
         first_name=first_name,
         last_name=last_name,
         language_code=language_code,
-        auto_approve=False,
     )
-    if not await user.approve_within_limit(session, limit=settings.registration_limit):
+    if not await _approve(session, user, settings):
         return RedirectResponse("/login?error=limit", status_code=303)
-    await session.commit()
     token = create_jwt_token(user.id, user.telegram_id, settings.jwt_secret_key)
     response = RedirectResponse("/", status_code=303)
     _set_session_cookie(response, token, settings)
@@ -423,7 +668,7 @@ async def _login_user(
 async def logout(request: Request, csrf_token: Annotated[str, Form()]) -> Response:
     _verify_csrf(request, csrf_token)
     response = RedirectResponse("/login", status_code=303)
-    _clear_session_cookie(response)
+    response.delete_cookie(SESSION_COOKIE, path="/")
     return response
 
 
@@ -442,13 +687,10 @@ JOURNAL_PAGE_SIZE = 50
 @router.get("/")
 async def home(
     request: Request,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
 ) -> Response:
     settings = _settings(request)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
 
     filter_param = request.query_params.get("filter", "all")
     try:
@@ -456,13 +698,7 @@ async def home(
     except ValueError:
         view = MailJournalFilter.ALL
 
-    page_param = request.query_params.get("page", "1")
-    try:
-        page = max(1, int(page_param))
-    except ValueError, TypeError:
-        page = 1
-
-    correspondents = await Correspondent.for_owner(session, user_id)
+    correspondents = await Correspondent.for_owner(session, user.id)
     available_correspondent_ids = {correspondent.id for correspondent in correspondents}
 
     correspondent_id_param = request.query_params.get("correspondent_id")
@@ -475,22 +711,20 @@ async def home(
     if correspondent_id not in available_correspondent_ids:
         correspondent_id = None
 
-    countries = await MailItem.country_codes_for_owner(session, user_id)
+    countries = await MailItem.country_codes_for_owner(session, user.id)
     country = _parse_country_filter(request, countries)
 
     journal = await MailItem.journal_page(
         session,
-        user_id,
+        user.id,
         view=view,
         correspondent_id=correspondent_id,
         country_code=country,
-        page=page,
+        page=_page_param(request),
         page_size=2**63 - 1 if request.url.path == "/map" else JOURNAL_PAGE_SIZE,
     )
-    stats = await MailItem.journal_stats(session, user_id)
+    stats = await MailItem.journal_stats(session, user.id)
     csrf = _csrf_token(request)
-    raw_flash = request.cookies.get(FLASH_COOKIE)
-    flash = unquote(raw_flash) if raw_flash else None
     response = _render(
         request,
         "map.html" if request.url.path == "/map" else "journal.html",
@@ -505,12 +739,9 @@ async def home(
             "countries": countries,
             "country": country,
             "csrf_token": csrf,
-            "flash": flash,
-            "today": date.today(),
+            "flash": _flash(request),
         },
     )
-    if raw_flash:
-        response.delete_cookie(FLASH_COOKIE, path="/")
     _set_csrf_cookie(response, csrf, settings)
     return response
 
@@ -521,14 +752,11 @@ async def home(
 @router.get("/mail/new")
 async def new_mail_form(
     request: Request,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
 ) -> Response:
     settings = _settings(request)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
-    correspondents = await Correspondent.for_owner(session, user_id)
+    correspondents = await Correspondent.for_owner(session, user.id)
     csrf = _csrf_token(request)
     response = _render(
         request,
@@ -550,7 +778,7 @@ async def new_mail_form(
 @router.post("/mail")
 async def create_mail(
     request: Request,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
     csrf_token: Annotated[str, Form()],
     direction: Annotated[str, Form()] = "",
@@ -564,9 +792,6 @@ async def create_mail(
 ) -> Response:
     _verify_csrf(request, csrf_token)
     settings = _settings(request)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
 
     errors: dict[str, str] = {}
     correspondent_name = correspondent.strip()
@@ -605,7 +830,7 @@ async def create_mail(
     errors.update(geography_errors)
 
     if errors:
-        correspondents = await Correspondent.for_owner(session, user_id)
+        correspondents = await Correspondent.for_owner(session, user.id)
         csrf = _csrf_token(request)
         response = _render(
             request,
@@ -635,7 +860,7 @@ async def create_mail(
         _set_csrf_cookie(response, csrf, settings)
         return response
 
-    corr = await Correspondent.find_or_create(session, owner_id=user_id, name=correspondent_name)
+    corr = await Correspondent.find_or_create(session, owner_id=user.id, name=correspondent_name)
 
     mail_direction = MailDirection(direction)
     sent_at = parsed_date if mail_direction is MailDirection.OUTGOING else None
@@ -643,7 +868,7 @@ async def create_mail(
 
     await MailItem.create(
         session,
-        owner_id=user_id,
+        owner_id=user.id,
         correspondent_id=corr.id,
         direction=mail_direction,
         sent_at=sent_at,
@@ -654,7 +879,7 @@ async def create_mail(
     await session.commit()
 
     redirect = RedirectResponse("/", status_code=303)
-    _set_flash(redirect, "Письмо добавлено.")
+    _set_flash(redirect, "Письмо добавлено.", _settings(request))
     return redirect
 
 
@@ -672,14 +897,11 @@ async def _load_item(session: AsyncSession, user_id: int, mail_id: int) -> MailI
 async def mail_detail(
     request: Request,
     mail_id: int,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
 ) -> Response:
     settings = _settings(request)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
-    item = await _load_item(session, user_id, mail_id)
+    item = await _load_item(session, user.id, mail_id)
     csrf = _csrf_token(request)
     response = _render(
         request,
@@ -688,7 +910,7 @@ async def mail_detail(
             "user": user,
             "item": item,
             "csrf_token": csrf,
-            "today": date.today(),
+            "flash": _flash(request),
         },
     )
     _set_csrf_cookie(response, csrf, settings)
@@ -699,16 +921,13 @@ async def mail_detail(
 async def edit_note_form(
     request: Request,
     mail_id: int,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
 ) -> Response:
     settings = _settings(request)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
-    item = await _load_item(session, user_id, mail_id)
+    item = await _load_item(session, user.id, mail_id)
     csrf = _csrf_token(request)
-    correspondents = await Correspondent.for_owner(session, user_id)
+    correspondents = await Correspondent.for_owner(session, user.id)
     response = _render(
         request,
         "mail_edit.html",
@@ -732,7 +951,7 @@ async def edit_note_form(
 async def update_note(
     request: Request,
     mail_id: int,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
     csrf_token: Annotated[str, Form()],
     correspondent: Annotated[str, Form()] = "",
@@ -744,10 +963,7 @@ async def update_note(
 ) -> Response:
     _verify_csrf(request, csrf_token)
     settings = _settings(request)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
-    item = await _load_item(session, user_id, mail_id)
+    item = await _load_item(session, user.id, mail_id)
 
     errors: dict[str, str] = {}
     correspondent_name = correspondent.strip()
@@ -771,7 +987,7 @@ async def update_note(
     errors.update(geography_errors)
 
     if errors:
-        correspondents = await Correspondent.for_owner(session, user_id)
+        correspondents = await Correspondent.for_owner(session, user.id)
         csrf = _csrf_token(request)
         response = _render(
             request,
@@ -798,7 +1014,7 @@ async def update_note(
         return response
 
     if item.correspondent is None or correspondent_name != item.correspondent.name:
-        corr = await Correspondent.find_or_create(session, owner_id=user_id, name=correspondent_name)
+        corr = await Correspondent.find_or_create(session, owner_id=user.id, name=correspondent_name)
         item.correspondent_id = corr.id
 
     await item.set_note(session, note=note_text)
@@ -806,7 +1022,7 @@ async def update_note(
     await session.commit()
 
     redirect = RedirectResponse(f"/mail/{mail_id}", status_code=303)
-    _set_flash(redirect, "Изменения сохранены.")
+    _set_flash(redirect, "Изменения сохранены.", _settings(request))
     return redirect
 
 
@@ -814,20 +1030,17 @@ async def update_note(
 async def delete_mail(
     request: Request,
     mail_id: int,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
     csrf_token: Annotated[str, Form()],
 ) -> Response:
     _verify_csrf(request, csrf_token)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
-    item = await _load_item(session, user_id, mail_id)
+    item = await _load_item(session, user.id, mail_id)
     await item.delete(session)
     await session.commit()
 
     redirect = RedirectResponse("/", status_code=303)
-    _set_flash(redirect, "Запись удалена.")
+    _set_flash(redirect, "Запись удалена.", _settings(request))
     return redirect
 
 
@@ -837,18 +1050,13 @@ async def delete_mail(
 @router.get("/correspondents")
 async def correspondents_index(
     request: Request,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
 ) -> Response:
     settings = _settings(request)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
 
-    summaries = await Correspondent.summaries_for_owner(session, user_id)
+    summaries = await Correspondent.summaries_for_owner(session, user.id)
     csrf = _csrf_token(request)
-    raw_flash = request.cookies.get(FLASH_COOKIE)
-    flash = unquote(raw_flash) if raw_flash else None
     response = _render(
         request,
         "correspondents.html",
@@ -856,11 +1064,9 @@ async def correspondents_index(
             "user": user,
             "summaries": summaries,
             "csrf_token": csrf,
-            "flash": flash,
+            "flash": _flash(request),
         },
     )
-    if raw_flash:
-        response.delete_cookie(FLASH_COOKIE, path="/")
     _set_csrf_cookie(response, csrf, settings)
     return response
 
@@ -876,29 +1082,25 @@ async def _load_correspondent(session: AsyncSession, user_id: int, correspondent
 async def correspondent_detail(
     request: Request,
     correspondent_id: int,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
 ) -> Response:
     settings = _settings(request)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
 
-    correspondent = await _load_correspondent(session, user_id, correspondent_id)
+    correspondent = await _load_correspondent(session, user.id, correspondent_id)
 
-    outgoing_count, incoming_count = await MailItem.correspondent_stats(session, user_id, correspondent_id)
+    outgoing_count, incoming_count = await MailItem.correspondent_stats(session, user.id, correspondent_id)
 
     journal = await MailItem.journal_page(
         session,
-        user_id,
+        user.id,
         view=MailJournalFilter.ALL,
         correspondent_id=correspondent_id,
-        page_size=50,
+        page=_page_param(request),
+        page_size=JOURNAL_PAGE_SIZE,
     )
 
     csrf = _csrf_token(request)
-    raw_flash = request.cookies.get(FLASH_COOKIE)
-    flash = unquote(raw_flash) if raw_flash else None
     response = _render(
         request,
         "correspondent_detail.html",
@@ -909,15 +1111,12 @@ async def correspondent_detail(
             "incoming_count": incoming_count,
             "journal": journal,
             "csrf_token": csrf,
-            "flash": flash,
+            "flash": _flash(request),
             "note_error": None,
             "note_value": correspondent.note or "",
             "edit_note": False,
-            "today": date.today(),
         },
     )
-    if raw_flash:
-        response.delete_cookie(FLASH_COOKIE, path="/")
     _set_csrf_cookie(response, csrf, settings)
     return response
 
@@ -926,29 +1125,27 @@ async def correspondent_detail(
 async def correspondent_save_note(
     request: Request,
     correspondent_id: int,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
     csrf_token: Annotated[str, Form()] = "",
     note: Annotated[str, Form()] = "",
 ) -> Response:
     _verify_csrf(request, csrf_token)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
 
-    correspondent = await _load_correspondent(session, user_id, correspondent_id)
+    correspondent = await _load_correspondent(session, user.id, correspondent_id)
 
     try:
         note_text = Correspondent.normalize_note(note)
     except CorrespondentNoteError as error:
         settings = _settings(request)
-        outgoing_count, incoming_count = await MailItem.correspondent_stats(session, user_id, correspondent_id)
+        outgoing_count, incoming_count = await MailItem.correspondent_stats(session, user.id, correspondent_id)
         journal = await MailItem.journal_page(
             session,
-            user_id,
+            user.id,
             view=MailJournalFilter.ALL,
             correspondent_id=correspondent_id,
-            page_size=50,
+            page=_page_param(request),
+            page_size=JOURNAL_PAGE_SIZE,
         )
         csrf = _csrf_token(request)
         response = _render(
@@ -965,7 +1162,6 @@ async def correspondent_save_note(
                 "note_error": str(error),
                 "note_value": note.strip(),
                 "edit_note": True,
-                "today": date.today(),
             },
             status_code=422,
         )
@@ -977,7 +1173,7 @@ async def correspondent_save_note(
     await session.commit()
 
     redirect = RedirectResponse(f"/correspondent/{correspondent_id}", status_code=303)
-    _set_flash(redirect, "Заметка обновлена.")
+    _set_flash(redirect, "Заметка обновлена.", _settings(request))
     return redirect
 
 
@@ -985,21 +1181,18 @@ async def correspondent_save_note(
 async def correspondent_delete(
     request: Request,
     correspondent_id: int,
-    user_id: Annotated[int, Depends(current_user_id)],
+    user: Annotated[User, Depends(current_user)],
     session: Annotated[AsyncSession, Depends(web_session)],
     csrf_token: Annotated[str, Form()] = "",
 ) -> Response:
     _verify_csrf(request, csrf_token)
-    user = await User.get(session, user_id)
-    if user is None:
-        raise NotAuthenticated
 
-    correspondent = await _load_correspondent(session, user_id, correspondent_id)
+    correspondent = await _load_correspondent(session, user.id, correspondent_id)
     await correspondent.delete(session)
     await session.commit()
 
     redirect = RedirectResponse("/correspondents", status_code=303)
-    _set_flash(redirect, "Contact deleted.")
+    _set_flash(redirect, "Контакт удалён.", _settings(request))
     return redirect
 
 

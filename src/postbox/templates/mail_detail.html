@@ -7,6 +7,10 @@
   {% include "_section_tabs.html" %}
   <a class="back-link" href="/">&larr; Журнал</a>
 
+  {% if flash %}
+  <div class="flash-message" role="status">{{ flash }}</div>
+  {% endif %}
+
   <div class="detail-card">
     <div class="detail-header">
       <span class="detail-icon detail-icon--{{ item.direction.value }}" aria-hidden="true">
