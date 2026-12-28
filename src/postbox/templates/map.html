@@ -9,14 +9,14 @@
     <button class="ghost-button" id="plus" aria-label="Приблизить">+</button>
     <button class="ghost-button" id="reset">Весь мир</button>
   </div>
-  <svg id="world" viewBox="0 0 720 360" style="width:100%;touch-action:none;background:var(--color-surface);border-radius:16px">
-    <path fill="var(--color-border)"></path>
+  <svg id="world" class="mail-map" viewBox="0 0 720 360" role="img" aria-label="Карта маршрутов писем">
+    <path class="mail-map__land"></path>
   </svg>
-  <p><span style="color:#ad365a">━━━━</span> Полученные · <span style="color:#6495ed">━━━━</span> Отправленные</p>
+  <p class="mail-map__legend"><span class="mail-map__swatch mail-map__swatch--incoming"></span> Полученные · <span class="mail-map__swatch mail-map__swatch--outgoing"></span> Отправленные</p>
   {% if not journal.items %}<p>Писем нет</p>{% endif %}
   <div id="routes">
     {% for item in journal.items %}
-    <a class="back-link" style="display:block;padding:10px" href="/mail/{{ item.id }}"
+    <a class="back-link mail-map__item" href="/mail/{{ item.id }}"
        data-from="{{ item.origin_country_code or '' }}" data-to="{{ item.destination_country_code or '' }}"
        data-direction="{{ item.direction.value }}">
       {{ '↙' if item.direction.value == 'incoming' else '↗' }}

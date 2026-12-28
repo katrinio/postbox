@@ -117,6 +117,7 @@ def _format_route(item: MailItem) -> str:
 
 def _journal_url(
     *,
+    path: str = "/",
     filter_value: str = "all",
     correspondent_id: int | None = None,
     page: int | None = None,
@@ -129,7 +130,7 @@ def _journal_url(
         params["country"] = country
     if page is not None:
         params["page"] = page
-    return f"/?{urlencode(params)}"
+    return f"{path}?{urlencode(params)}"
 
 
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -721,7 +722,7 @@ async def home(
         correspondent_id=correspondent_id,
         country_code=country,
         page=_page_param(request),
-        page_size=2**63 - 1 if request.url.path == "/map" else JOURNAL_PAGE_SIZE,
+        page_size=None if request.url.path == "/map" else JOURNAL_PAGE_SIZE,
     )
     stats = await MailItem.journal_stats(session, user.id)
     csrf = _csrf_token(request)

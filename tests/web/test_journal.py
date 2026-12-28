@@ -370,3 +370,40 @@ async def test_map_filters_stay_on_map(tmp_path) -> None:
     assert response.status_code == 200
     assert 'href="/map?filter=outgoing"' in response.text
     assert 'action="/map"' in response.text
+
+
+async def test_map_requires_auth(tmp_path) -> None:
+    async with app_client(build_settings(tmp_path)) as client:
+        response = await client.get("/map")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+
+
+async def test_map_lists_every_letter_without_pagination(tmp_path) -> None:
+    today = date.today()
+    settings = build_settings(tmp_path)
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test", follow_redirects=False) as client:
+            await _login(client, telegram_id=95)
+            items = [
+                {
+                    "correspondent": "Анна",
+                    "direction": "outgoing",
+                    "sent_at": today - timedelta(days=i),
+                    "origin_country_code": "RS",
+                    "destination_country_code": "BY",
+                }
+                for i in range(55)
+            ]
+            items.append({"correspondent": "Борис", "direction": "incoming", "received_at": today})
+            await _seed_mail(app, _current_user_id(client), items)
+            response = await client.get("/map?page=2")
+
+    assert response.status_code == 200
+    assert response.text.count('data-direction="outgoing"') == 55
+    assert response.text.count('data-direction="incoming"') == 1
+    assert 'data-from=""' in response.text
+    assert "pagination" not in response.text
+    assert 'href="/map" aria-current="page"' in response.text

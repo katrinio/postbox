@@ -20,7 +20,6 @@ const bounds = []
 for (const [key, links] of groups) {
   const [from, to, direction] = key.split(':')
   const incoming = direction === 'incoming'
-  const color = incoming ? '#ad365a' : '#6495ed'
   const [x,y] = points[from]
   const [u,v] = points[to]
   bounds.push([x,y],[u,v])
@@ -30,18 +29,12 @@ for (const [key, links] of groups) {
     ? `M${x} ${y-6} a6 6 0 0 ${+incoming} 0 12`
     : `M${x} ${y} Q${(x+u)/2-side*(v-y)*.22} ${(y+v)/2+side*(u-x)*.22} ${u} ${v}`
   path.setAttribute('d', d)
-  path.setAttribute('fill', 'none')
-  path.setAttribute('stroke', color)
-  path.setAttribute('stroke-width', '3')
-  path.setAttribute('vector-effect', 'non-scaling-stroke')
-  path.style.cursor = 'pointer'
+  path.setAttribute('class', `mail-map__route mail-map__route--${direction}`)
   svg.append(path)
   const detail = document.createElement('details')
   const title = document.createElement('summary')
-  title.style.padding = '12px'
-  title.style.cursor = 'pointer'
+  title.className = `mail-map__group mail-map__group--${direction}`
   title.textContent = `${incoming ? '↙' : '↗'} ${from === to ? from : from+' → '+to} · ${links.length}`
-  title.style.borderLeft = '4px solid '+color
   detail.append(title,...links)
   list.append(detail)
   path.onclick = () => {
@@ -85,14 +78,13 @@ const view = location.hash.slice(1).split(',').map(Number)
 const [x, y, width] = view
 if (view.length === 3 && view.every(Number.isFinite) && width >= 24 && width <= 720) {
   svg.setAttribute('viewBox', `${x} ${y} ${width} ${width/2}`)
-} else if (bounds.length && new URLSearchParams(location.search).get('country')) {
+} else if (bounds.length) {
   const xs = bounds.map(p=>p[0]), ys = bounds.map(p=>p[1])
   const left = Math.min(...xs), top = Math.min(...ys)
   const dx = Math.max(...xs)-left, dy = Math.max(...ys)-top
-  zoom(720/Math.max(80,dx*1.6,dy*3.2))
-  box.x = left+(dx-box.width)/2
-  box.y = top+(dy-box.height)/2
-  preserveView()
+  // Auto-fit stays out of filter links so the next filter fits its own routes.
+  const width = Math.max(24, Math.min(720, Math.max(80, dx*1.6, dy*3.2)))
+  svg.setAttribute('viewBox', `${left+(dx-width)/2} ${top+(dy-width/2)/2} ${width} ${width/2}`)
 }
 if (location.hash) preserveView()
 const pointers = new Map()

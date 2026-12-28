@@ -1221,3 +1221,63 @@
     text-align: center;
   }
 }
+
+/* Mail map */
+.mail-map {
+  width: 100%;
+  touch-action: none;
+  background: var(--color-surface);
+  border-radius: 16px;
+}
+
+.mail-map__land {
+  fill: var(--color-border);
+}
+
+.mail-map__route {
+  fill: none;
+  stroke-width: 1.75;
+  vector-effect: non-scaling-stroke;
+  cursor: pointer;
+}
+
+.mail-map__route--incoming,
+.mail-map__swatch--incoming {
+  --route-color: var(--color-raspberry);
+}
+
+.mail-map__route--outgoing,
+.mail-map__swatch--outgoing {
+  --route-color: var(--color-ink-muted);
+}
+
+.mail-map__route {
+  stroke: var(--route-color);
+}
+
+.mail-map__swatch {
+  display: inline-block;
+  width: 2em;
+  height: 3px;
+  vertical-align: middle;
+  background: var(--route-color);
+}
+
+.mail-map__group {
+  padding: 12px;
+  cursor: pointer;
+  border-left: 4px solid var(--route-color);
+}
+
+.mail-map__group--incoming {
+  --route-color: var(--color-raspberry);
+}
+
+.mail-map__group--outgoing {
+  --route-color: var(--color-ink-muted);
+}
+
+.mail-map__item {
+  display: block;
+  padding: 10px;
+}

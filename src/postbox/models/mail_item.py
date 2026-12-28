@@ -263,7 +263,7 @@ class MailItem(ActiveRecord):
         correspondent_id: int | None = None,
         country_code: str | None = None,
         page: int = 1,
-        page_size: int = 5,
+        page_size: int | None = 5,
     ) -> MailJournalPage:
         conditions = [cls.owner_id == owner_id]
         if correspondent_id is not None:
@@ -281,7 +281,8 @@ class MailItem(ActiveRecord):
             )
 
         total = int(await session.scalar(select(func.count(cls.id)).where(*conditions)) or 0)
-        pages = max(1, (total + page_size - 1) // page_size)
+        # page_size=None returns every matching item on one page (the map).
+        pages = 1 if page_size is None else max(1, (total + page_size - 1) // page_size)
         current_page = min(max(1, page), pages)
         journal_date = case(
             (cls.direction == MailDirection.OUTGOING, cls.sent_at),
@@ -292,7 +293,7 @@ class MailItem(ActiveRecord):
             .options(selectinload(cls.correspondent))
             .where(*conditions)
             .order_by(journal_date.desc(), cls.id.desc())
-            .offset((current_page - 1) * page_size)
+            .offset(0 if page_size is None else (current_page - 1) * page_size)
             .limit(page_size)
         )
         items = list(await session.scalars(statement))
