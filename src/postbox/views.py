@@ -27,8 +27,8 @@ from starlette.responses import RedirectResponse, Response
 from postbox.auth import create_jwt_token, decode_jwt_token
 from postbox.auth.google import authorization_url, google_identity
 from postbox.auth.invitations import redeem
+from postbox.auth.telegram import TelegramIdentityError, telegram_identity
 from postbox.auth.telegram import authorization_url as telegram_authorization_url
-from postbox.auth.telegram import telegram_identity
 from postbox.config import WebSettings
 from postbox.models import (
     Correspondent,
@@ -585,9 +585,10 @@ async def telegram_callback(
         if not await _approve(session, user, settings):
             response.headers["Location"] = "/login?error=limit"
             return response
-    except httpx.HTTPError, jwt.PyJWTError, ValueError, KeyError, TypeError, SQLAlchemyError:
+    except (httpx.HTTPError, jwt.PyJWTError, ValueError, KeyError, TypeError, SQLAlchemyError) as exc:
         await session.rollback()
-        logger.warning("Telegram authentication failed")
+        reason = str(exc) if isinstance(exc, TelegramIdentityError) else type(exc).__name__
+        logger.warning("Telegram authentication failed: %s", reason)
         return response
     response.headers["Location"] = "/"
     _set_session_cookie(response, create_jwt_token(user.id, user.telegram_id, settings.jwt_secret_key), settings)
