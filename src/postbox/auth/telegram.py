@@ -10,6 +10,10 @@ from httpx import AsyncClient, BasicAuth
 from postbox.config import WebSettings
 
 
+class TelegramIdentityError(ValueError):
+    pass
+
+
 def authorization_url(settings: WebSettings, state: str, nonce: str, verifier: str) -> str:
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=")
     params = {
@@ -41,7 +45,7 @@ async def telegram_identity(settings: WebSettings, code: str, verifier: str, non
         token.raise_for_status()
         id_token = token.json()["id_token"]
         if not isinstance(id_token, str) or not id_token:
-            raise ValueError("Invalid Telegram ID token")
+            raise TelegramIdentityError("Invalid Telegram ID token")
         keys_response = await client.get("https://oauth.telegram.org/.well-known/jwks.json")
         keys_response.raise_for_status()
         header = jwt.get_unverified_header(id_token)
@@ -50,18 +54,21 @@ async def telegram_identity(settings: WebSettings, code: str, verifier: str, non
             None,
         )
         if key_data is None:
-            raise ValueError("Telegram signing key not found")
+            raise TelegramIdentityError("Telegram signing key not found")
         signing_key = jwt.PyJWK.from_dict(key_data, algorithm="RS256").key
         claims = jwt.decode(
             id_token,
             signing_key,
             algorithms=["RS256"],
+            options={"require": ["exp", "iat", "sub"]},
             audience=settings.telegram_client_id,
             issuer="https://oauth.telegram.org",
         )
-        if not isinstance(claims.get("sub"), str) or not claims["sub"].strip() or claims.get("nonce") != nonce:
-            raise ValueError("Invalid Telegram identity")
+        if claims.get("nonce") != nonce:
+            raise TelegramIdentityError("Telegram nonce mismatch" if "nonce" in claims else "Telegram nonce missing")
+        if not isinstance(claims.get("sub"), str) or not claims["sub"].strip():
+            raise TelegramIdentityError("Invalid Telegram identity")
         telegram_id = claims.get("id")
         if isinstance(telegram_id, bool) or not isinstance(telegram_id, int) or telegram_id < 1:
-            raise ValueError("Invalid Telegram user ID")
+            raise TelegramIdentityError(f"Invalid Telegram user ID type: {type(telegram_id).__name__}")
         return claims
