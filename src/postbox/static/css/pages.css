@@ -671,6 +671,37 @@
   gap: var(--space-2);
 }
 
+.correspondent-address summary {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.correspondent-address summary h2 {
+  display: inline;
+  margin: 0;
+  font-size: 1rem;
+}
+
+.correspondent-address__hint,
+.correspondent-address__note {
+  color: var(--color-ink-muted);
+  font-size: 0.85rem;
+}
+
+.correspondent-address__details[open] summary {
+  margin-bottom: var(--space-2);
+}
+
+.correspondent-address__details[open] .correspondent-address__hint {
+  display: none;
+}
+
+.correspondent-address__note {
+  margin: 0;
+}
+
 .correspondent-history {
   display: flex;
   flex-direction: column;

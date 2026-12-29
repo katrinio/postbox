@@ -59,6 +59,26 @@
     </noscript>
   </section>
 
+  {% if address_enabled %}
+  <section class="correspondent-address" aria-labelledby="correspondent-address-title">
+    <details class="correspondent-address__details">
+      <summary><h2 id="correspondent-address-title">Почтовый адрес</h2> <span class="correspondent-address__hint">{% if address %}показать{% else %}добавить{% endif %}</span></summary>
+      {% if address_error %}<p class="field-error">Адрес не удалось расшифровать. Проверьте ключ шифрования на сервере.</p>{% endif %}
+      <form class="correspondent-note__form" method="post" action="/correspondent/{{ correspondent.id }}/address">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <div class="correspondent-note__editor">
+          <textarea name="address" rows="4" maxlength="500" aria-label="Почтовый адрес" placeholder="Улица, дом, индекс, город, страна" autocomplete="off" data-address>{{ address }}</textarea>
+        </div>
+        <p class="correspondent-address__note">Хранится в зашифрованном виде.</p>
+        <div class="correspondent-note__actions">
+          <button class="primary-button ghost-button--sm" type="submit">Сохранить</button>
+          {% if address %}<button class="ghost-button ghost-button--sm" type="button" data-address-copy hidden>Скопировать</button>{% endif %}
+        </div>
+      </form>
+    </details>
+  </section>
+  {% endif %}
+
   <div class="correspondent-actions">
     <button class="quiet-button" type="button" data-dialog-open="rename-contact">Переименовать</button>
     <button class="quiet-button" type="button" data-dialog-open="delete-contact">Удалить контакт</button>
@@ -171,6 +191,18 @@
       });
     }
     updateCounter();
+  })();
+
+  (function () {
+    var copy = document.querySelector("[data-address-copy]");
+    if (!copy || !navigator.clipboard) return;
+    copy.hidden = false;
+    copy.addEventListener("click", function () {
+      navigator.clipboard.writeText(document.querySelector("[data-address]").value).then(function () {
+        copy.textContent = "Скопировано";
+        setTimeout(function () { copy.textContent = "Скопировать"; }, 1500);
+      });
+    });
   })();
 
   (function () {

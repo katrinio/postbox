@@ -33,6 +33,7 @@ from postbox.auth.invitations import redeem
 from postbox.auth.telegram import TelegramIdentityError, telegram_identity
 from postbox.auth.telegram import authorization_url as telegram_authorization_url
 from postbox.config import WebSettings
+from postbox.crypto import AddressDecryptError, decrypt_address, encrypt_address, parse_key
 from postbox.models import (
     Correspondent,
     CorrespondentNoteError,
@@ -1152,6 +1153,28 @@ async def _load_correspondent(session: AsyncSession, user_id: int, correspondent
     return corr
 
 
+MAX_ADDRESS_LENGTH = 500
+
+
+def _address_key(request: Request) -> bytes | None:
+    raw = _settings(request).address_key
+    return parse_key(raw) if raw else None
+
+
+def _address_context(request: Request, correspondent: Correspondent) -> dict[str, object]:
+    key = _address_key(request)
+    if key is None:
+        return {"address_enabled": False, "address": "", "address_error": False}
+    if not correspondent.address_encrypted:
+        return {"address_enabled": True, "address": "", "address_error": False}
+    try:
+        address = decrypt_address(key, correspondent.id, correspondent.address_encrypted)
+    except AddressDecryptError:
+        logger.warning("Address of correspondent %s cannot be decrypted", correspondent.id)
+        return {"address_enabled": True, "address": "", "address_error": True}
+    return {"address_enabled": True, "address": address, "address_error": False}
+
+
 @router.get("/correspondent/{correspondent_id}")
 async def correspondent_detail(
     request: Request,
@@ -1189,6 +1212,7 @@ async def correspondent_detail(
             "note_error": None,
             "note_value": correspondent.note or "",
             "edit_note": False,
+            **_address_context(request, correspondent),
         },
     )
     _set_csrf_cookie(response, csrf, settings)
@@ -1236,6 +1260,7 @@ async def correspondent_save_note(
                 "note_error": str(error),
                 "note_value": note.strip(),
                 "edit_note": True,
+                **_address_context(request, correspondent),
             },
             status_code=422,
         )
@@ -1248,6 +1273,36 @@ async def correspondent_save_note(
 
     redirect = RedirectResponse(f"/correspondent/{correspondent_id}", status_code=303)
     _set_flash(redirect, "Заметка обновлена.", _settings(request))
+    return redirect
+
+
+@router.post("/correspondent/{correspondent_id}/address")
+async def correspondent_save_address(
+    request: Request,
+    correspondent_id: int,
+    user: Annotated[User, Depends(current_user)],
+    session: Annotated[AsyncSession, Depends(web_session)],
+    csrf_token: Annotated[str, Form()] = "",
+    address: Annotated[str, Form()] = "",
+) -> Response:
+    _verify_csrf(request, csrf_token)
+    key = _address_key(request)
+    if key is None:
+        raise HTTPException(status_code=404)
+
+    correspondent = await _load_correspondent(session, user.id, correspondent_id)
+    # Browsers send CRLF in textareas; keep plain line breaks.
+    text = address.replace("\r\n", "\n").strip()
+    if len(text) > MAX_ADDRESS_LENGTH:
+        message = f"Адрес слишком длинный (максимум {MAX_ADDRESS_LENGTH} символов)."
+    else:
+        correspondent.address_encrypted = encrypt_address(key, correspondent.id, text) if text else None
+        await correspondent.save(session)
+        await session.commit()
+        message = "Адрес сохранён." if text else "Адрес удалён."
+
+    redirect = RedirectResponse(f"/correspondent/{correspondent_id}", status_code=303)
+    _set_flash(redirect, message, _settings(request))
     return redirect
 
 
