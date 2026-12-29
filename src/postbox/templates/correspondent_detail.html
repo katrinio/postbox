@@ -60,10 +60,29 @@
   </section>
 
   <div class="correspondent-actions">
-    <button class="quiet-button" type="button" data-delete-contact-open>Удалить контакт</button>
+    <button class="quiet-button" type="button" data-dialog-open="rename-contact">Переименовать</button>
+    <button class="quiet-button" type="button" data-dialog-open="delete-contact">Удалить контакт</button>
   </div>
 
-  <dialog class="confirm-dialog" aria-labelledby="delete-contact-title" aria-describedby="delete-contact-description" data-delete-contact-dialog>
+  <dialog class="confirm-dialog" id="rename-contact" aria-labelledby="rename-contact-title" aria-describedby="rename-contact-description">
+    <form method="post" action="/correspondent/{{ correspondent.id }}/rename">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <h2 id="rename-contact-title">Переименовать контакт?</h2>
+      <div class="form-field confirm-dialog__field">
+        <label class="sr-only" for="rename-contact-name">Новое имя</label>
+        <input id="rename-contact-name" name="name" type="text" value="{{ correspondent.name }}" maxlength="160" required autocomplete="off" data-dialog-focus />
+      </div>
+      <div id="rename-contact-description" class="confirm-dialog__description">
+        <p>Имя изменится во всех письмах с этим человеком.</p>
+      </div>
+      <div class="confirm-dialog__actions">
+        <button class="ghost-button" type="button" data-dialog-cancel>Отмена</button>
+        <button class="primary-button" type="submit">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="confirm-dialog" id="delete-contact" aria-labelledby="delete-contact-title" aria-describedby="delete-contact-description">
     <form method="post" action="/correspondent/{{ correspondent.id }}/delete">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
       <h2 id="delete-contact-title">Удалить контакт?</h2>
@@ -72,7 +91,7 @@
         <p>Письма останутся в журнале.</p>
       </div>
       <div class="confirm-dialog__actions">
-        <button class="ghost-button" type="button" data-delete-contact-cancel>Отмена</button>
+        <button class="ghost-button" type="button" data-dialog-cancel data-dialog-focus>Отмена</button>
         <button class="ghost-button" type="submit">Удалить контакт</button>
       </div>
     </form>
@@ -155,21 +174,23 @@
   })();
 
   (function () {
-    var open = document.querySelector("[data-delete-contact-open]");
-    var dialog = document.querySelector("[data-delete-contact-dialog]");
-    var cancel = document.querySelector("[data-delete-contact-cancel]");
-    if (!open || !dialog || !cancel) return;
-
-    open.addEventListener("click", function () {
-      if (typeof dialog.showModal === "function") {
+    document.querySelectorAll("[data-dialog-open]").forEach(function (open) {
+      var dialog = document.getElementById(open.getAttribute("data-dialog-open"));
+      if (!dialog || typeof dialog.showModal !== "function") return;
+      var form = dialog.querySelector("form");
+      open.addEventListener("click", function () {
+        form.reset();
         dialog.showModal();
-        cancel.focus();
-      }
-    });
-
-    cancel.addEventListener("click", function () {
-      dialog.close();
-      open.focus();
+        var focus = dialog.querySelector("[data-dialog-focus]");
+        focus.focus();
+        if (focus.select) focus.select();
+      });
+      dialog.querySelector("[data-dialog-cancel]").addEventListener("click", function () {
+        dialog.close();
+      });
+      dialog.addEventListener("close", function () {
+        open.focus();
+      });
     });
   })();
 </script>

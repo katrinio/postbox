@@ -533,8 +533,8 @@ async def test_delete_correspondent_dialog_is_on_detail_page(tmp_path) -> None:
     assert "Контакт исчезнет из адресной книги." in detail.text
     assert "Письма останутся в журнале." in detail.text
     assert f'action="/correspondent/{correspondent_id}/delete"' in detail.text
-    assert "data-delete-contact-cancel" in detail.text
-    assert "cancel.focus()" in detail.text
+    assert "data-dialog-cancel" in detail.text
+    assert "data-dialog-cancel data-dialog-focus" in detail.text
 
 
 async def test_delete_correspondent_other_user_returns_404_and_keeps_contact(tmp_path) -> None:
@@ -680,3 +680,60 @@ async def test_journal_lists_all_correspondents_beyond_twenty(tmp_path) -> None:
 
     assert "Person 24" in journal.text
     assert f'value="{last.id}" selected' in journal.text
+
+
+async def test_rename_contact_updates_letters_and_rejects_taken_name(tmp_path) -> None:
+    settings = build_settings(tmp_path)
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test", follow_redirects=False) as client:
+            await _login(client, telegram_id=601)
+            owner = _current_user_id(client)
+            today = date.today()
+            await _seed_mail(
+                app,
+                owner,
+                [
+                    {"correspondent": "Мать", "direction": "outgoing", "sent_at": today},
+                    {"correspondent": "Мама", "direction": "incoming", "received_at": today},
+                ],
+            )
+            async with app.state.database.session_factory() as session:
+                contacts = {c.name: c.id for c in await Correspondent.for_owner(session, owner)}
+            mother = contacts["Мать"]
+            page = await client.get(f"/correspondent/{mother}")
+            csrf = client.cookies.get("postbox_csrf")
+
+            async def rename(name, contact=mother, token=None):
+                return await client.post(
+                    f"/correspondent/{contact}/rename", data={"csrf_token": token or csrf, "name": name}
+                )
+
+            taken = await rename("  мама ")
+            after_taken = await client.get(f"/correspondent/{mother}")
+            await rename("   ")
+            after_empty = await client.get(f"/correspondent/{mother}")
+            case_only = await rename("мать")
+            renamed = await rename("  Мамуля  ")
+            after = await client.get(f"/correspondent/{mother}")
+            journal = await client.get("/")
+            bad_csrf = await rename("Чужое", token="wrong")
+
+            await _login(client, telegram_id=602)
+            foreign = await client.post(
+                f"/correspondent/{mother}/rename",
+                data={"csrf_token": client.cookies.get("postbox_csrf"), "name": "Чужое"},
+            )
+
+    assert 'data-dialog-open="rename-contact"' in page.text
+    assert taken.status_code == 303
+    assert "Контакт «Мама» уже есть." in after_taken.text
+    assert "Укажите имя контакта." in after_empty.text
+    assert case_only.status_code == 303
+    assert renamed.status_code == 303
+    assert "Контакт переименован." in after.text
+    assert '<h1 class="correspondent-title">Мамуля</h1>' in after.text
+    assert "Мамуля" in journal.text and "Мать" not in journal.text
+    assert bad_csrf.headers["location"] == "/login?error=csrf"
+    assert foreign.status_code == 404
