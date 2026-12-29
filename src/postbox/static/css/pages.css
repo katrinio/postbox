@@ -781,6 +781,11 @@
 .correspondent-actions {
   display: flex;
   justify-content: flex-end;
+  gap: var(--space-4);
+}
+
+.confirm-dialog__field {
+  margin-bottom: var(--space-3);
 }
 
 .confirm-dialog {

@@ -1251,6 +1251,39 @@ async def correspondent_save_note(
     return redirect
 
 
+@router.post("/correspondent/{correspondent_id}/rename")
+async def correspondent_rename(
+    request: Request,
+    correspondent_id: int,
+    user: Annotated[User, Depends(current_user)],
+    session: Annotated[AsyncSession, Depends(web_session)],
+    csrf_token: Annotated[str, Form()] = "",
+    name: Annotated[str, Form()] = "",
+) -> Response:
+    _verify_csrf(request, csrf_token)
+
+    correspondent = await _load_correspondent(session, user.id, correspondent_id)
+    new_name = name.strip()
+    others = await Correspondent.for_owner(session, user.id)
+    # Letters point at the contact by id, so the new name shows everywhere at once.
+    taken = next((c for c in others if c.id != correspondent.id and c.name.casefold() == new_name.casefold()), None)
+    if not new_name:
+        message = "Укажите имя контакта."
+    elif len(new_name) > 160:
+        message = "Имя слишком длинное (максимум 160 символов)."
+    elif taken is not None:
+        message = f"Контакт «{taken.name}» уже есть."
+    else:
+        correspondent.name = new_name
+        await correspondent.save(session)
+        await session.commit()
+        message = "Контакт переименован."
+
+    redirect = RedirectResponse(f"/correspondent/{correspondent_id}", status_code=303)
+    _set_flash(redirect, message, _settings(request))
+    return redirect
+
+
 @router.post("/correspondent/{correspondent_id}/delete")
 async def correspondent_delete(
     request: Request,
