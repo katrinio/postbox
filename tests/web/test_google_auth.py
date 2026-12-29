@@ -1,9 +1,11 @@
 import asyncio
 from dataclasses import replace
+from functools import partial
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
+from hub_kit.auth import google as hub_google
 
 from postbox import views
 from postbox.auth import decode_jwt_token
@@ -32,10 +34,8 @@ def google(tmp_path, monkeypatch):
             200, json={"sub": "google-user", "given_name": "Анна", "email": "anna@example.test", "email_verified": True}
         )
 
-    original = httpx.AsyncClient
-    monkeypatch.setattr(
-        "postbox.auth.google.AsyncClient", lambda **kw: original(transport=httpx.MockTransport(reply), **kw)
-    )
+    identity = partial(hub_google.async_identity, transport=httpx.MockTransport(reply))
+    monkeypatch.setattr(hub_google, "async_identity", identity)
     return settings
 
 

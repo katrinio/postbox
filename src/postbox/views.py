@@ -20,7 +20,7 @@ import pycountry
 from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Request, status
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from hub_kit.auth import telegram
+from hub_kit.auth import google, telegram
 from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,7 +29,6 @@ from starlette.responses import RedirectResponse, Response
 from postbox import admin
 from postbox.admin import registration_mode
 from postbox.auth import create_jwt_token, decode_jwt_token
-from postbox.auth.google import authorization_url, google_identity
 from postbox.auth.invitations import redeem
 from postbox.config import WebSettings
 from postbox.crypto import AddressDecryptError, decrypt_address, encrypt_address, parse_key
@@ -452,7 +451,8 @@ def _google_start(request: Request, owner_id: int = 0) -> Response:
         raise HTTPException(404)
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(48)
-    response = RedirectResponse(authorization_url(settings, state, verifier), status_code=303)
+    url = google.authorization_url(settings.google_client_id, settings.google_redirect_uri, state, verifier)
+    response = RedirectResponse(url, status_code=303)
     response.set_cookie(
         GOOGLE_COOKIE,
         f"{state}.{verifier}.{owner_id}",
@@ -500,7 +500,9 @@ async def google_callback(
         return response
     try:
         async with _google_slots:
-            sub, name, email = await google_identity(settings, code, verifier)
+            sub, name, email = await google.async_identity(
+                settings.google_client_id, settings.google_client_secret, settings.google_redirect_uri, code, verifier
+            )
         user = await session.scalar(select(User).where(User.google_sub == sub))
         if owner != "0":
             if user and str(user.id) != owner:
@@ -525,8 +527,8 @@ async def google_callback(
                 response.delete_cookie(INVITE_COOKIE)
                 return response
             if user is None:
-                user = await User.create(session, google_sub=sub, first_name=name)
-        if email:
+                user = await User.create(session, google_sub=sub, first_name=(name or "Google")[:64])
+        if email and len(email) <= 255:
             user.email = email
         if not await _approve(session, user, settings):
             response.headers["Location"] = "/login?error=limit"
