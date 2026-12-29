@@ -45,6 +45,8 @@ class Correspondent(ActiveRecord):
     )
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Ciphertext only, see postbox.crypto.
+    address_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     owner: Mapped[User] = relationship(back_populates="correspondents")
     mail_items: Mapped[list[MailItem]] = relationship(

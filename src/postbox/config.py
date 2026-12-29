@@ -53,8 +53,17 @@ class WebSettings:
     daily_registration_limit: int = 3
     # Bearer token of the cockpit admin API; empty turns the API off.
     admin_token: str = ""
+    # Key for contact postal addresses (base64, 32 bytes); empty hides the address field.
+    address_key: str = ""
 
     def __post_init__(self) -> None:
+        if self.address_key:
+            from postbox.crypto import AddressKeyError, parse_key
+
+            try:
+                parse_key(self.address_key)
+            except AddressKeyError as error:
+                raise ConfigurationError(str(error)) from error
         if self.registration_mode not in {"closed", "invite", "open"}:
             raise ConfigurationError("POSTBOX_REGISTRATION_MODE must be closed, invite or open")
         if self.daily_registration_limit < 1:
@@ -132,6 +141,7 @@ class WebSettings:
             registration_mode=os.getenv("POSTBOX_REGISTRATION_MODE", "invite").strip(),
             daily_registration_limit=daily_limit,
             admin_token=os.getenv("POSTBOX_ADMIN_TOKEN", "").strip(),
+            address_key=os.getenv("POSTBOX_ADDRESS_KEY", "").strip(),
             cookie_secure=_env_bool(cls.COOKIE_SECURE_VARIABLE, default=True),
             dev_login=_env_bool(cls.DEV_LOGIN_VARIABLE, default=False),
             google_client_id=os.getenv("POSTBOX_GOOGLE_CLIENT_ID", "").strip(),

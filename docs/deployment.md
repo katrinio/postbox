@@ -118,6 +118,21 @@ A user over a limit is kept as pending and gets in once approved from cockpit.
 A disabled user is signed out on the next request and cannot sign in again.
 For local development with a new database, set `POSTBOX_REGISTRATION_MODE=open` explicitly.
 
+#### Contact addresses
+
+A contact can keep a postal address. It is encrypted with AES-GCM before it reaches the
+database, so the database file and its backups hold only ciphertext. Set
+`POSTBOX_ADDRESS_KEY` in Infisical `prod /postbox` to a new key:
+
+```bash
+python -c "import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+```
+
+Keep a copy of the key outside the server, for example in a password manager. Without
+the key the stored addresses cannot be read. Do not change the key: there is no
+re-encryption yet. Without the variable the address field is hidden. An invalid key
+stops the app at start.
+
 #### Cockpit admin API
 
 Cockpit, the private admin app, manages registration through `/admin-api/`. Set
