@@ -687,6 +687,28 @@ socks = ["socksio (==1.*)"]
 zstd = ["zstandard (>=0.18.0)"]
 
 [[package]]
+name = "hub-kit"
+version = "0.1.0"
+description = "Shared building blocks for The Hub applications."
+optional = false
+python-versions = ">=3.12"
+groups = ["main"]
+files = [
+    {file = "v1.0.1.tar.gz", hash = "sha256:0fac3ef1f31a7cf49f574621b4eb495fd6b086a1add9ed2a2a8a1a68c8bcd157"},
+]
+
+[package.dependencies]
+httpx = {version = ">=0.28,<1", optional = true, markers = "extra == \"telegram\""}
+pyjwt = {version = ">=2.10,<3", extras = ["crypto"], optional = true, markers = "extra == \"telegram\""}
+
+[package.extras]
+telegram = ["httpx (>=0.28,<1)", "pyjwt[crypto] (>=2.10,<3)"]
+
+[package.source]
+type = "url"
+url = "https://github.com/katrinio/hub-kit/archive/refs/tags/v1.0.1.tar.gz"
+
+[[package]]
 name = "identify"
 version = "2.6.19"
 description = "File identification library for Python"
@@ -2156,4 +2178,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.14,<3.15"
-content-hash = "37db098654fe78327ff213be5d8b585d42f81f296832be8ef7f325e02333e2a0"
+content-hash = "96dda0f6fe374037156bd5dd0681d8186b2807c051e46ce18c1f0538ed9531b2"

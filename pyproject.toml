@@ -22,6 +22,8 @@ fastapi = ">=0.116,<1.0"
 uvicorn = {version = ">=0.35,<1.0", extras = ["standard"]}
 httpx = ">=0.28,<1.0"
 pyjwt = {version = ">=2.8,<3", extras = ["crypto"]}
+# A tag archive, not git: the slim Docker image has no git.
+hub-kit = {url = "https://github.com/katrinio/hub-kit/archive/refs/tags/v1.0.1.tar.gz", extras = ["telegram"]}
 jinja2 = ">=3.1,<4.0"
 python-multipart = ">=0.0.9,<1.0"
 pycountry = "^26.2.16"

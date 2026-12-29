@@ -1,5 +1,6 @@
 """Packaging smoke test: verify wheel can be built and installed independently."""
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -66,6 +67,8 @@ def test_wheel_install_isolated():
             capture_output=True,
             text=True,
             check=False,
+            # Inside a git hook GIT_DIR points at this repo, and poetry-core building hub-kit's sdist then fails.
+            env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
         )
         assert result.returncode == 0, f"Wheel install failed:\n{result.stderr}"
 

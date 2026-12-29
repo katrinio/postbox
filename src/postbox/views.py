@@ -20,6 +20,7 @@ import pycountry
 from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Request, status
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from hub_kit.auth import telegram
 from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,8 +31,6 @@ from postbox.admin import registration_mode
 from postbox.auth import create_jwt_token, decode_jwt_token
 from postbox.auth.google import authorization_url, google_identity
 from postbox.auth.invitations import redeem
-from postbox.auth.telegram import TelegramIdentityError, telegram_identity
-from postbox.auth.telegram import authorization_url as telegram_authorization_url
 from postbox.config import WebSettings
 from postbox.crypto import AddressDecryptError, decrypt_address, encrypt_address, parse_key
 from postbox.models import (
@@ -545,8 +544,10 @@ def _telegram_start(request: Request, owner_id: int = 0) -> Response:
     settings = _settings(request)
     if not settings.telegram_enabled:
         raise HTTPException(404)
-    state, nonce, verifier = (secrets.token_urlsafe(32), secrets.token_urlsafe(32), secrets.token_urlsafe(48))
-    response = RedirectResponse(telegram_authorization_url(settings, state, nonce, verifier), status_code=303)
+    state, nonce, verifier = telegram.login_secrets()
+    client_id, redirect_uri = settings.telegram_client_id, settings.telegram_redirect_uri
+    url = telegram.authorization_url(client_id, redirect_uri, state, nonce, verifier)
+    response = RedirectResponse(url, status_code=303)
     response.set_cookie(
         TELEGRAM_COOKIE,
         f"{state}.{nonce}.{verifier}.{owner_id}",
@@ -594,7 +595,14 @@ async def telegram_callback(
         return response
     try:
         async with _telegram_slots:
-            claims = await telegram_identity(settings, code, verifier, nonce)
+            claims = await telegram.async_identity(
+                settings.telegram_client_id,
+                settings.telegram_client_secret,
+                settings.telegram_redirect_uri,
+                code,
+                verifier,
+                nonce,
+            )
         sub = claims["sub"]
         telegram_id = claims["id"]
         user = await session.scalar(select(User).where(User.telegram_sub == sub))
@@ -658,7 +666,7 @@ async def telegram_callback(
             return response
     except (httpx.HTTPError, jwt.PyJWTError, ValueError, KeyError, TypeError, SQLAlchemyError) as exc:
         await session.rollback()
-        reason = str(exc) if isinstance(exc, TelegramIdentityError) else type(exc).__name__
+        reason = str(exc) if isinstance(exc, telegram.TelegramIdentityError) else type(exc).__name__
         logger.warning("Telegram authentication failed: %s", reason)
         return response
     response.headers["Location"] = "/"
