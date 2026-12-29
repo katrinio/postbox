@@ -31,7 +31,7 @@ async def telegram_login(client, telegram_id, headers=None):
         cookies += "; " + headers["Cookie"]
     elif invite := client.cookies.get("postbox_invite"):
         cookies += "; postbox_invite=" + invite
-    with patch("postbox.views.telegram_identity", return_value={"sub": str(telegram_id), "id": telegram_id}):
+    with patch("hub_kit.auth.telegram.async_identity", return_value={"sub": str(telegram_id), "id": telegram_id}):
         return await client.get(
             "/auth/telegram/callback", params={"state": state, "code": "test"}, headers={"Cookie": cookies}
         )
