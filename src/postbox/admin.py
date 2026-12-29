@@ -69,6 +69,8 @@ def _user(user: User) -> dict[str, Any]:
         "id": user.id,
         "name": user.display_name,
         "username": user.username,
+        "telegram_id": user.telegram_id,
+        "email": user.email,
         "created_at": _when(user.created_at),
         "approved_at": _when(user.approved_at),
         "disabled_at": _when(user.disabled_at),

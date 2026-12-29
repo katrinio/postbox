@@ -500,7 +500,7 @@ async def google_callback(
         return response
     try:
         async with _google_slots:
-            sub, name = await google_identity(settings, code, verifier)
+            sub, name, email = await google_identity(settings, code, verifier)
         user = await session.scalar(select(User).where(User.google_sub == sub))
         if owner != "0":
             if user and str(user.id) != owner:
@@ -526,6 +526,8 @@ async def google_callback(
                 return response
             if user is None:
                 user = await User.create(session, google_sub=sub, first_name=name)
+        if email:
+            user.email = email
         if not await _approve(session, user, settings):
             response.headers["Location"] = "/login?error=limit"
             return response

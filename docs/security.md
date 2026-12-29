@@ -43,6 +43,7 @@ User data (ownership validation)
 - **Telegram signature verification**: OIDC ID token is verified against Telegram JWKS
 - **PKCE and state**: Authorization code is bound to the initiating browser
 - **Account linking**: Google and Telegram identities can be linked while signed in
+- **Personal data**: Google sign-in asks for `openid profile email`; only a verified email is stored, and only the admin sees it in cockpit
 - **No dev bypass in production**: `POSTBOX_DEV_LOGIN=false` enforced
 
 ### Configuration

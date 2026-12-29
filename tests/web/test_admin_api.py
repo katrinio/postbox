@@ -36,7 +36,7 @@ async def test_approve_pending_and_disable_a_signed_in_user(tmp_path):
     async with app_client(settings) as client:
         assert (await telegram_login(client, 1)).headers["location"] == "/login?error=limit"
         [pending] = (await client.get("/admin-api/users", headers=AUTH)).json()
-        assert pending["approved_at"] is None
+        assert (pending["approved_at"], pending["telegram_id"], pending["email"]) == (None, 1, None)
         approved = (await client.post(f"/admin-api/users/{pending['id']}/approve", headers=AUTH)).json()
         assert approved["approved_at"]
         assert (await telegram_login(client, 1)).headers["location"] == "/"
