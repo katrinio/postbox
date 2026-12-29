@@ -26,7 +26,6 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import RedirectResponse, Response
 
-from postbox import admin
 from postbox.admin import registration_mode
 from postbox.auth import create_jwt_token, decode_jwt_token
 from postbox.auth.invitations import redeem
@@ -1380,4 +1379,3 @@ def register_web(app: FastAPI) -> None:
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     app.add_exception_handler(NotAuthenticated, _redirect_to_login)
     app.include_router(router)
-    app.include_router(admin.router)

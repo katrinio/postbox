@@ -697,20 +697,22 @@ optional = false
 python-versions = ">=3.12"
 groups = ["main"]
 files = [
-    {file = "v1.1.0.tar.gz", hash = "sha256:a2c88b01f08fbed414b8c288ac64bbcce0eae0ee0ce5f060e8e1aa1a0d8e4188"},
+    {file = "v1.2.0.tar.gz", hash = "sha256:8ba8c5a5589450f57da58e48433980c1f61e2f46bd2d93b310fe71d82af283d0"},
 ]
 
 [package.dependencies]
-httpx = {version = ">=0.28,<1", optional = true, markers = "extra == \"google\" or extra == \"telegram\""}
+fastapi = {version = ">=0.115,<1", optional = true, markers = "extra == \"admin\""}
+httpx = {version = ">=0.28,<1", optional = true, markers = "extra == \"telegram\" or extra == \"google\""}
 pyjwt = {version = ">=2.10,<3", extras = ["crypto"], optional = true, markers = "extra == \"telegram\""}
 
 [package.extras]
+admin = ["fastapi (>=0.115,<1)"]
 google = ["httpx (>=0.28,<1)"]
 telegram = ["httpx (>=0.28,<1)", "pyjwt[crypto] (>=2.10,<3)"]
 
 [package.source]
 type = "url"
-url = "https://github.com/katrinio/hub-kit/archive/refs/tags/v1.1.0.tar.gz"
+url = "https://github.com/katrinio/hub-kit/archive/refs/tags/v1.2.0.tar.gz"
 
 [[package]]
 name = "identify"
@@ -2225,4 +2227,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.14,<3.15"
-content-hash = "67751cd48b471bf1925ae322b1c485b9058f2fe8026aadce788cc62469610aaf"
+content-hash = "8297ec41c68b0a22810cb584be2e2fc7a2ed6dfe30413095f8bd23934417bf9f"

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import Response
 
+from postbox import admin
 from postbox.config import WebSettings
 from postbox.database import Database
 from postbox.logging import configure_logging
@@ -93,6 +94,7 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
             ) from error
 
     register_web(app)
+    app.include_router(admin.create_router(web_settings, database))
 
     return app
 
