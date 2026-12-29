@@ -28,7 +28,9 @@ def google(tmp_path, monkeypatch):
             return httpx.Response(200, json={"access_token": "access"})
         assert request.url.host == "openidconnect.googleapis.com"
         assert request.headers["Authorization"] == "Bearer access"
-        return httpx.Response(200, json={"sub": "google-user", "given_name": "Анна"})
+        return httpx.Response(
+            200, json={"sub": "google-user", "given_name": "Анна", "email": "anna@example.test", "email_verified": True}
+        )
 
     original = httpx.AsyncClient
     monkeypatch.setattr(
@@ -44,7 +46,7 @@ async def callback(client, start):
 
 
 async def test_google_login(google):
-    async with app_client(google) as client:
+    async with app_client(replace(google, admin_token="token")) as client:
         assert "Войти через Google" in (await client.get("/login")).text
         start = await client.get("/auth/google")
         invalid = await client.get("/auth/google/callback?state=wrong&code=code")
@@ -54,6 +56,8 @@ async def test_google_login(google):
         assert (await callback(client, await client.get("/auth/google"))).headers["location"] == "/"
         assert "Анна" in (await client.get("/")).text
         assert decode_jwt_token(client.cookies[SESSION_COOKIE], JWT_SECRET)["telegram_id"] is None
+        [user] = (await client.get("/admin-api/users", headers={"Authorization": "Bearer token"})).json()
+        assert user["email"] == "anna@example.test"
 
 
 async def test_google_link_preserves_journal_and_rejects_conflict(google):

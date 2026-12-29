@@ -18,7 +18,7 @@ def authorization_url(settings: WebSettings, state: str, verifier: str) -> str:
         "client_id": settings.google_client_id,
         "redirect_uri": settings.google_redirect_uri,
         "response_type": "code",
-        "scope": "openid profile",
+        "scope": "openid profile email",
         "state": state,
         "code_challenge": challenge.decode(),
         "code_challenge_method": "S256",
@@ -27,7 +27,8 @@ def authorization_url(settings: WebSettings, state: str, verifier: str) -> str:
     return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params)
 
 
-async def google_identity(settings: WebSettings, code: str, verifier: str) -> tuple[str, str]:
+async def google_identity(settings: WebSettings, code: str, verifier: str) -> tuple[str, str, str | None]:
+    """The subject, the first name and the verified email, if Google gave one."""
     async with AsyncClient(timeout=10) as client:
         token = await client.post(
             "https://oauth2.googleapis.com/token",
@@ -60,4 +61,7 @@ async def google_identity(settings: WebSettings, code: str, verifier: str) -> tu
         if not isinstance(sub, str) or not sub.strip() or len(sub) > 255:
             raise ValueError("Invalid Google subject")
         name = profile.get("given_name") or profile.get("name")
-        return sub, (name.strip()[:64] if isinstance(name, str) else "") or "Google"
+        email = profile.get("email")
+        if profile.get("email_verified") is not True or not isinstance(email, str) or len(email) > 255:
+            email = None
+        return sub, (name.strip()[:64] if isinstance(name, str) else "") or "Google", email

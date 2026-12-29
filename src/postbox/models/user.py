@@ -26,6 +26,7 @@ class User(ActiveRecord):
     first_name: Mapped[str] = mapped_column(String(64), nullable=False)
     last_name: Mapped[str | None] = mapped_column(String(64))
     language_code: Mapped[str | None] = mapped_column(String(16))
+    email: Mapped[str | None] = mapped_column(String(255))  # verified, from Google; for the admin only
     approved_at: Mapped[datetime | None] = mapped_column(nullable=True)
     disabled_at: Mapped[datetime | None] = mapped_column(nullable=True)
 

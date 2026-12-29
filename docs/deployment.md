@@ -131,7 +131,7 @@ with `Authorization: Bearer <token>` and `Host: postbox.finpipe.net`.
 | `GET /admin-api/settings` | `{registration}` |
 | `PUT /admin-api/settings` | set the mode; it then overrides `POSTBOX_REGISTRATION_MODE` |
 | `POST /admin-api/invitations` | `{url, expires_at}`: a link `/invite/<code>` that keeps the code for the next sign-in |
-| `GET /admin-api/users` | `[{id, name, username, created_at, approved_at, disabled_at}]` |
+| `GET /admin-api/users` | `[{id, name, username, telegram_id, email, created_at, approved_at, disabled_at}]`; `email` is the verified Google address, saved at Google sign-in |
 | `POST /admin-api/users/{id}/approve`, `/disable`, `/enable` | manage access |
 
 nginx must keep the API off the internet: add `location /admin-api/ { return 404; }`
