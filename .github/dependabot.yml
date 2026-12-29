@@ -10,6 +10,10 @@ updates:
     # Give broken or hijacked releases time to be withdrawn. Security updates do not wait.
     cooldown:
       default-days: 7
+    # The shared release workflow makes a release for chore(deps), so updates get deployed.
+    commit-message:
+      prefix: chore
+      include: scope
     groups:
       # hub-bot looks for this group name to report urgent updates.
       security:

@@ -458,7 +458,7 @@ docker stats
 
 ### Automatic Deployment (GitHub Actions)
 
-To enable automatic deployment on push to `main`, configure these GitHub repository secrets:
+A push to `main` runs the tests, then the release. A new release (`feat`, `fix` or `chore(deps)`) is deployed. To roll back or to deploy without a release, run **🚀 Deploy** by hand with a tag or a commit SHA. To enable this, configure these GitHub repository secrets:
 
 - **VPS_HOST** — Hostname or IP address of your VPS
 - **VPS_USER** — SSH username (e.g., `ubuntu`, `root`)
@@ -466,7 +466,7 @@ To enable automatic deployment on push to `main`, configure these GitHub reposit
 - **VPS_PORT** — (Optional) SSH port, defaults to 22
 
 The workflow automatically:
-1. SSHes into the VPS and pulls the latest `main`
+1. SSHes into the VPS and checks out the release tag
 2. Authenticates the Machine Identity with Infisical
 3. Validates configuration with secrets injected from `prod` `/postbox`
 4. Rebuilds the image and applies migrations on the VPS

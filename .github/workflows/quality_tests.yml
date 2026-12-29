@@ -1,9 +1,9 @@
 name: 🧪 Tests
 
 on:
-  push:
-    branches: [main]
   pull_request:
+  # Pushes to main run the tests from release.yml, before a release.
+  workflow_call:
 
 jobs:
   code-style:
@@ -81,7 +81,7 @@ jobs:
 
   docker:
     name: 🐳 Docker
-    # A push to main builds the image during the deploy.
+    # A release builds the image during the deploy.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:

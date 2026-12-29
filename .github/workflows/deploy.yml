@@ -1,34 +1,36 @@
 name: 🚀 Deploy
 
 on:
+  # From release.yml, with the tag semantic-release has just made on main.
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+  # By hand: deploy a release or roll back to an earlier one.
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "src/**"
-      - "migrations/**"
-      - "pyproject.toml"
-      - "poetry.lock"
-      - "Dockerfile"
-      - "docker-entrypoint.sh"
-      - "docker-compose.yml"
-      - "scripts/**"
-      - ".dockerignore"
-      - ".github/workflows/deploy.yml"
+    inputs:
+      ref:
+        description: Release tag (v1.2.3) or commit SHA to deploy or roll back to
+        type: string
+        required: true
 
 concurrency:
   group: deploy-postbox
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
-    name: 🚀 Deploy
+    name: 🚀 Deploy ${{ inputs.ref }}
     runs-on: ubuntu-latest
 
     steps:
       - name: Deploy to VPS
         uses: appleboy/ssh-action@v1.2.0
+        env:
+          REF: ${{ inputs.ref }}
         with:
+          envs: REF
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
@@ -40,8 +42,13 @@ jobs:
 
             cd /home/katrin/projects/postbox
 
-            git fetch origin main
-            git reset --hard origin/main
+            if [[ ! "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && ! "$REF" =~ ^[0-9a-f]{7,40}$ ]]; then
+              echo "ERROR: give a release tag (v1.2.3) or a commit SHA"
+              exit 1
+            fi
+            # --force: the tags here date from before the history on GitHub was rewritten.
+            git fetch --tags --force origin
+            git checkout --force --detach "$REF"
 
             test -f .env || {
               echo "ERROR: missing .env"
