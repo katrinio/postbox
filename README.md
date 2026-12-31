@@ -40,21 +40,21 @@ recorded by you. No tracking number required.
 Record outgoing and incoming letters and postcards, along with their dates and
 destinations. Keep a history of delivered mail and the things that never arrived.
 
-<!-- Add a current journal screenshot here (docs/images/readme-journal.webp). -->
+<img src="docs/images/readme-journal.webp" width="768" alt="Postbox journal showing incoming and outgoing mail with routes and dates" />
 
 ### Correspondents
 
 Keep your correspondence organized by person, and browse the letters and postcards
 you have exchanged over time.
 
-<!-- Add a correspondent detail screenshot here (docs/images/readme-correspondent.webp). -->
+<img src="docs/images/readme-correspondent.webp" width="768" alt="Emi Mori’s contact note and five entries in the London–Kyoto correspondence history" />
 
 ### Map
 
 See international correspondence routes on a world map when origin and
 destination countries are recorded.
 
-<!-- Add a current map screenshot here (docs/images/readme-map.webp). -->
+<img src="docs/images/readme-map.webp" width="768" alt="World map of incoming and outgoing mail routes with counts by country pair" />
 
 ### Delivery history
 
@@ -67,7 +67,7 @@ Some letters take their time. At least now you know how much.
 Postbox is a mobile-first progressive web app (PWA). Open it in a browser or
 install it on your home screen.
 
-<!-- Add a mobile screenshot here (docs/images/readme-mobile.webp). -->
+<img src="docs/images/readme-mobile.webp" width="390" alt="Mobile journal with direction and country filters above the latest mail" />
 
 ## Getting started
 
