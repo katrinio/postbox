@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request, status
+from hub_kit.logs import RequestLog
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
@@ -49,7 +50,6 @@ async def database_session(request: Request) -> AsyncIterator[AsyncSession]:
 
 def create_app(settings: WebSettings | None = None) -> FastAPI:
     web_settings = settings or WebSettings.from_env()
-    configure_logging(web_settings.log_level)
     database = Database(web_settings.database_url)
 
     @asynccontextmanager
@@ -99,6 +99,13 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
     return app
 
 
+def create_server() -> RequestLog:
+    """The app as uvicorn runs it: with JSON logs. create_app alone leaves the logs of the process as they are."""
+    settings = WebSettings.from_env()
+    configure_logging()  # after from_env: it masks the secrets that are in the environment by now
+    return RequestLog(create_app(settings))
+
+
 def run() -> None:
     import os
 
@@ -107,11 +114,13 @@ def run() -> None:
     reload = os.getenv("POSTBOX_API_RELOAD", "false").lower() == "true"
 
     uvicorn.run(
-        "postbox.api:create_app",
+        "postbox.api:create_server",
         factory=True,
         host=host,
         port=port,
         reload=reload,
         proxy_headers=True,
         forwarded_allow_ips="127.0.0.1",
+        log_config=None,  # its own would replace configure_logging
+        access_log=False,  # it writes whole addresses, with invitation and OAuth codes
     )

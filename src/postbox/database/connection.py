@@ -21,6 +21,7 @@ class Database:
             pool_pre_ping=True,
             pool_size=3,
             max_overflow=2,
+            hide_parameters=True,  # the values in an error are data of users
         )
 
         # SQLite ignores foreign keys unless enabled per connection. Enable it on

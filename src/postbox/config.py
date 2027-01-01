@@ -47,7 +47,6 @@ class WebSettings:
 
     database_url: str
     jwt_secret_key: str
-    log_level: str = "INFO"
     registration_limit: int = 5
     registration_mode: str = "invite"
     daily_registration_limit: int = 3
@@ -89,7 +88,6 @@ class WebSettings:
 
     DATABASE_URL_VARIABLE: ClassVar[str] = "POSTBOX_DATABASE_URL"
     JWT_SECRET_KEY_VARIABLE: ClassVar[str] = "POSTBOX_JWT_SECRET_KEY"
-    LOG_LEVEL_VARIABLE: ClassVar[str] = "POSTBOX_LOG_LEVEL"
     REGISTRATION_LIMIT_VARIABLE: ClassVar[str] = "POSTBOX_REGISTRATION_LIMIT"
     COOKIE_SECURE_VARIABLE: ClassVar[str] = "POSTBOX_COOKIE_SECURE"
     DEV_LOGIN_VARIABLE: ClassVar[str] = "POSTBOX_DEV_LOGIN"
@@ -117,7 +115,6 @@ class WebSettings:
             message = f"{cls.JWT_SECRET_KEY_VARIABLE} is required"
             raise ConfigurationError(message)
 
-        log_level = os.getenv(cls.LOG_LEVEL_VARIABLE, "INFO").strip().upper() or "INFO"
         registration_limit_str = os.getenv(cls.REGISTRATION_LIMIT_VARIABLE, "5").strip()
         try:
             registration_limit = int(registration_limit_str)
@@ -136,7 +133,6 @@ class WebSettings:
         return cls(
             database_url=database_url,
             jwt_secret_key=jwt_secret,
-            log_level=log_level,
             registration_limit=registration_limit,
             registration_mode=os.getenv("POSTBOX_REGISTRATION_MODE", "invite").strip(),
             daily_registration_limit=daily_limit,
