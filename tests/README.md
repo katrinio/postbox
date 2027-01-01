@@ -46,6 +46,10 @@ Shared fixtures and utilities for all web tests:
   - Automatic git SHA-based versioning
   - Cache invalidation
 
+- **`test_logs.py`** - Logs of a running server (`log_scenario.py` starts it)
+  - No codes, tokens or data of users, with made-up sign-ins through Google and Telegram
+  - The public summary of a failed deployment
+
 - **`test_journal.py`** *(planned)* - Journal view and filtering
   - Pagination
   - Filtering by direction, correspondent, country

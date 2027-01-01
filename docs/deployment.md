@@ -73,7 +73,7 @@ POSTBOX_DATABASE_URL=sqlite+aiosqlite:////data/postbox.db
 POSTBOX_REGISTRATION_LIMIT=5
 POSTBOX_REGISTRATION_MODE=invite
 POSTBOX_DAILY_REGISTRATION_LIMIT=3
-POSTBOX_LOG_LEVEL=INFO
+LOG_LEVEL=INFO
 
 # Uvicorn
 POSTBOX_API_HOST=127.0.0.1
@@ -249,11 +249,8 @@ map $uri $postbox_auth_service {
 limit_req_zone $postbox_auth_ip zone=postbox_auth_ip:1m rate=12r/m;
 limit_req_zone $postbox_auth_service zone=postbox_auth_total:1m rate=5r/s;
 
-# Keep bearer tokens and OAuth codes out of access logs.
-map $uri $postbox_log_request {
-    default 1;
-    ~^/auth/ 0;
-}
+# Invitation and OAuth codes are in the address, and the address is also in the Referer: log neither.
+log_format no_url '$remote_addr [$time_local] $server_name $request_method $status $body_bytes_sent $request_time';
 
 upstream postbox {
     server 127.0.0.1:8014;
@@ -264,6 +261,10 @@ server {
     listen [::]:80;
     server_name postbox.finpipe.net;
 
+    # Also here: the redirect sees the same addresses.
+    access_log /var/log/nginx/access.log no_url;
+    error_log /var/log/nginx/error.log crit;
+
     # Redirect HTTP to HTTPS
     return 301 https://$server_name$request_uri;
 }
@@ -272,6 +273,9 @@ server {
     listen 443 ssl http2;
     listen [::]:443 ssl http2;
     server_name postbox.finpipe.net;
+
+    access_log /var/log/nginx/access.log no_url;
+    error_log /var/log/nginx/error.log crit;
 
     # SSL configuration
     ssl_certificate     /etc/letsencrypt/live/postbox.finpipe.net/fullchain.pem;
@@ -286,7 +290,6 @@ server {
 
     # All traffic to the Python application
     location / {
-        access_log /var/log/nginx/access.log combined if=$postbox_log_request;
         limit_req zone=postbox_auth_ip burst=6 nodelay;
         limit_req zone=postbox_auth_total burst=10 nodelay;
         limit_req_status 429;
@@ -316,6 +319,17 @@ directly. Behind another proxy, configure the real client IP using only trusted 
 addresses before enabling the per-IP limit. The application also caps concurrent Google
 exchanges at four per worker. These limits protect the application from request bursts.
 For attacks saturating the VPS network link, use upstream DDoS protection.
+
+### Limits of the nginx error log
+
+`error_log` has no format: every line about a request holds its address and `Referer`. `crit` leaves out the
+frequent ones, such as an unreachable application or a body that is too large, but **it does not remove the
+risk**: a rare `crit` error, for example a temporary file that cannot be written, still records the address with
+its code. Invitations expire after 24 hours and work once, and OAuth codes are used at once, so keep the rotation
+short and the file readable by administrators only.
+
+The price of `crit`: nginx no longer says why a request failed. Look at the status in the access log (502 and 504
+mean that the application did not answer) and at the logs of the container.
 
 ### Enable and Test
 
@@ -441,11 +455,18 @@ Follow logs in real-time:
 docker compose logs -f postbox
 ```
 
-Filter by service:
+Every record is one line of JSON, in the [format of Hub Kit](https://github.com/katrinio/hub-kit/blob/main/docs/logging.md).
+Find errors, server errors and everything about one request (its ID is in the `X-Request-ID` header of the answer):
 
 ```bash
-docker compose logs postbox | grep ERROR
+docker compose logs --no-log-prefix postbox | grep '"level": "ERROR"'
+docker compose logs --no-log-prefix postbox | grep '"status": 5'
+docker compose logs --no-log-prefix postbox | grep '"request_id": "<ID>"'
 ```
+
+Requests are logged with the template of their route, such as `/invite/{code}`, never with the address. Texts of
+exceptions are hidden, because they may quote data of users; the class and the stack trace stay. `LOG_LEVEL` sets
+the level. Recreating the container deletes its log.
 
 ### Service Status
 
@@ -472,6 +493,10 @@ The workflow automatically:
 4. Rebuilds the image and applies migrations on the VPS
 5. Recreates the service with runtime secrets injected by Infisical
 6. Verifies the readiness check
+
+If the check fails, the workflow prints only the state of the container and counts of its warnings and errors
+(`scripts/deploy_summary.py`), because anyone can read the workflow log of a public repository. The log itself
+stays on the server: `docker compose logs postbox`.
 
 ### Manual Deployment
 
@@ -541,9 +566,6 @@ Check:
 ### nginx 502 Bad Gateway
 
 ```bash
-# Check nginx error log
-sudo tail -f /var/log/nginx/error.log
-
 # Test FastAPI directly (bypassing nginx)
 curl -v http://127.0.0.1:8014/api/ready
 

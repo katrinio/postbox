@@ -105,6 +105,9 @@ else
   log "Already up to date"
 fi
 
+POSTBOX_VERSION="$(git describe --tags --always)"  # in every log record
+export POSTBOX_VERSION
+
 # 2. Backup database before deployment
 if [[ -f "${DATA_DIR}/postbox.db" ]]; then
   log "Creating database backup..."

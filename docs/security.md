@@ -224,7 +224,12 @@ Never log:
 - OAuth client secrets
 - CSRF tokens
 - Telegram auth payload (only log success/failure)
+- Codes of invitations and OAuth, or addresses and `Referer` that hold them
+- Names, notes, email addresses and Telegram IDs of users
 - Passwords (if added)
+
+`postbox.logging` sets this up with `hub_kit.logs`, and `tests/web/test_logs.py` checks it on a running server. nginx
+keeps logs of its own: see [its limits](deployment.md#limits-of-the-nginx-error-log).
 
 ---
 

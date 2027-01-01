@@ -697,7 +697,7 @@ optional = false
 python-versions = ">=3.12"
 groups = ["main"]
 files = [
-    {file = "v1.2.0.tar.gz", hash = "sha256:8ba8c5a5589450f57da58e48433980c1f61e2f46bd2d93b310fe71d82af283d0"},
+    {file = "v1.5.0.tar.gz", hash = "sha256:1df0e25cafd0eb63f708d9a974646deb430375b5c06247420f3d9008c9f3a3ed"},
 ]
 
 [package.dependencies]
@@ -712,7 +712,7 @@ telegram = ["httpx (>=0.28,<1)", "pyjwt[crypto] (>=2.10,<3)"]
 
 [package.source]
 type = "url"
-url = "https://github.com/katrinio/hub-kit/archive/refs/tags/v1.2.0.tar.gz"
+url = "https://github.com/katrinio/hub-kit/archive/refs/tags/v1.5.0.tar.gz"
 
 [[package]]
 name = "identify"
@@ -2227,4 +2227,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.14,<3.15"
-content-hash = "8297ec41c68b0a22810cb584be2e2fc7a2ed6dfe30413095f8bd23934417bf9f"
+content-hash = "f43947edb99ed1c32bc8c86a667a26b0920bb9aefc79dedf7af9dc2483a72e43"

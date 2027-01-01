@@ -49,6 +49,7 @@ jobs:
             # --force: the tags here date from before the history on GitHub was rewritten.
             git fetch --tags --force origin
             git checkout --force --detach "$REF"
+            export POSTBOX_VERSION="$REF"  # in every log record
 
             test -f .env || {
               echo "ERROR: missing .env"
@@ -111,5 +112,6 @@ jobs:
 
             echo "ERROR: health check failed"
             infisical_run docker compose ps
-            infisical_run docker compose logs --tail=100
+            # This log is public: states and counts only, never the log of the container.
+            python3 scripts/deploy_summary.py || echo "This version has no summary."
             exit 1

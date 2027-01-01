@@ -532,9 +532,9 @@ async def google_callback(
         if not await _approve(session, user, settings):
             response.headers["Location"] = "/login?error=limit"
             return response
-    except httpx.HTTPError, ValueError, KeyError, TypeError, SQLAlchemyError:
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, SQLAlchemyError) as exc:
         await session.rollback()
-        logger.warning("Google authentication failed")
+        logger.warning("Google authentication failed: %s", type(exc).__name__)
         return response
     response.headers["Location"] = "/"
     _set_session_cookie(response, create_jwt_token(user.id, user.telegram_id, settings.jwt_secret_key), settings)
